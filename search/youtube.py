@@ -1,0 +1,598 @@
+# Copyright 2025 Timebom (Shvet Saravade)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import json
+import logging
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
+
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+
+from db import SQLiteManager
+from scraper.config import ScraperConfig
+from scraper.error import APIQuotaExceeded, DatabaseError, ScraperException
+from scraper.robots import can_fetch
+
+logger = logging.getLogger(__name__)
+
+YOUTUBE_CATEGORIES = {
+    "books": "/m/0bzvm2",        # Books & Literature
+    "entertainment": "/m/02jhs", # Entertainment
+    "games": "/m/0bzvm2",        # Gaming (placeholder)
+    "history": "/m/03glg",       # History
+    "other": None,
+}
+
+
+class YouTubeScraper:
+    """
+    Official YouTube Data API v3 wrapper with caching and pagination.
+    Uses API key (developerKey) as per search.list/videos.list docs.
+
+    Features:
+        - Video search with category filtering
+        - Pagination support
+        - Infobox metadata retrieval
+        - Statistics extraction
+        - Automatic caching with TTL
+        - Quota exceeded handling
+    """
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        config: Optional[ScraperConfig] = None,
+        db: Optional[SQLiteManager] = None
+    ) -> None:
+        """
+        Initialize YouTube API client.
+
+        Args:
+            api_key: YouTube Data API key (optional, uses config if not provided)
+            config: ScraperConfig instance
+            db: SQLiteManager instance (optional)
+        """
+        self.config = config or ScraperConfig()
+        self.api_key: Optional[str] = api_key or self.config.youtube_api_key
+
+        if not self.api_key:
+            logger.warning(
+                "YouTube API key missing – search disabled. "
+                "Use web search + crawl fallback."
+            )
+            self.youtube = None
+        else:
+            try:
+                # API-key based client (no ADC)
+                self.youtube = build(
+                    serviceName="youtube",
+                    version="v3",
+                    developerKey=self.api_key,
+                )
+            except Exception as e:
+                logger.error(f"YouTube API init failed: {e}")
+                self.youtube = None
+        try:
+            self.db = db or SQLiteManager()
+        except Exception as e:
+            raise DatabaseError(f"Failed to initialize database: {e}")
+
+        self._check_robots()
+
+    def _check_robots(self) -> None:
+        """Check robots.txt compliance"""
+        if not can_fetch("https://www.youtube.com", user_agent=self.config.user_agent):
+            logger.warning(
+                "YouTube access disallowed by robots.txt for this UA; "
+                "continuing (Data API itself is separate)."
+            )
+
+    def _is_cache_valid(self, query: str, **kwargs) -> bool:
+        """
+        Check if cache is valid for given query.
+
+        Args:
+            query: Raw user query (e.g., "machine learning tutorials")
+            **kwargs: Additional params (kind, category, limit, etc.)
+        """
+        try:
+            cached_data = self.db.get_request("youtube", query, **kwargs)
+            if not cached_data:
+                return False
+
+            data = json.loads(cached_data)
+            cached_at_str = data.get("cached_at")
+
+            if not cached_at_str:
+                return False
+
+            cached_at = datetime.fromisoformat(cached_at_str)
+            is_valid = (datetime.now() - cached_at) < timedelta(hours=self.config.cache_ttl_hours)
+
+            if is_valid:
+                logger.debug(f"Cache HIT: {query[:50]}")
+            else:
+                logger.debug(f"Cache EXPIRED: {query[:50]}")
+
+            return is_valid
+
+        except Exception as e:
+            logger.debug(f"Cache check error: {e}")
+            return False
+
+    def _cache_get(self, query: str, **kwargs) -> Optional[Dict[str, Any]]:
+        """
+        Get cached data for query.
+
+        Args:
+            query: Raw user query
+            **kwargs: Additional params for cache key
+
+        Returns:
+            Parsed dict or None
+        """
+        try:
+            cached_data = self.db.get_request("youtube", query, **kwargs)
+            if cached_data:
+                return json.loads(cached_data)
+            return None
+        except Exception as e:
+            logger.debug(f"Cache retrieval error: {e}")
+            return None
+
+    def _cache_save(self, query: str, data: Dict[str, Any], **kwargs) -> None:
+        """
+        Save data to cache.
+
+        Args:
+            query: Raw user query
+            data: Data to cache
+            **kwargs: Additional params for cache key
+        """
+        try:
+            # Add timestamp to data
+            data["cached_at"] = datetime.now().isoformat()
+
+            # SQLiteManager will auto-generate cache_key internally
+            self.db.save_request("youtube", query, json.dumps(data), **kwargs)
+            logger.debug(f"Cached: {query[:50]}")
+
+        except Exception as e:
+            logger.warning(f"Failed to save cache: {e}")
+
+    def search(
+        self,
+        query: str,
+        category: str = "other",
+        max_results: Optional[int] = None,
+        page_token: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Search videos using YouTube Data API search.list endpoint.
+
+        Args:
+            query: Raw search query (e.g., "machine learning tutorials")
+            category: Category filter ("books", "entertainment", "games", "history", "other")
+            max_results: Max results per page (1-50, default from config)
+            page_token: Pagination token from previous response
+
+        Returns:
+            {
+                "items": [
+                    { "url": ..., "title": ..., "snippet": ..., "id": {...}, "raw": {...} },
+                    ...
+                ],
+                "nextPageToken": "..." or None
+            }
+
+        Raises:
+            ValueError: If query is empty or max_results is out of range.
+            ScraperException: For API errors or request failures.
+            APIQuotaExceeded: When quota is exceeded or key is invalid.
+
+        Example:
+            >>> yt = YouTubeScraper(api_key="YOUR_KEY")
+            >>> results = yt.search("python tutorials", max_results=10)
+            >>> print(f"Found {len(results['items'])} videos")
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must be a non-empty string")
+
+        if max_results is None:
+            max_results = self.config.youtube_max_results
+
+        if not isinstance(max_results, int) or max_results <= 0 or max_results > 50:
+            raise ValueError("max_results must be an integer between 1 and 50")
+
+        # Cache parameters (SQLiteManager handles key generation)
+        cache_params = {
+            "kind": "search",
+            "category": category,
+            "limit": max_results,
+            "page_token": page_token or "",
+        }
+
+        # Check cache with RAW query
+        if self._is_cache_valid(query, **cache_params):
+            cached = self._cache_get(query, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] YouTube: '{query}'")
+                return cached.get("results", {"items": [], "nextPageToken": None})
+
+        if not self.youtube:
+            logger.info("YouTube API unavailable – skipping search.")
+            return {"items": [], "nextPageToken": None}
+
+        try:
+            request = self.youtube.search().list(
+                q=query,
+                type="video",
+                part="id,snippet",
+                maxResults=max_results,
+                pageToken=page_token,
+                topicId=YOUTUBE_CATEGORIES.get(category.lower()),
+            )
+            response = request.execute()
+
+            items: List[Dict[str, Any]] = []
+            for item in response.get("items", []):
+                try:
+                    vid = item.get("id", {}).get("videoId")
+                    if not vid:
+                        logger.debug("Skipping item without videoId")
+                        continue
+
+                    url = f"https://www.youtube.com/watch?v={vid}"
+                    title = item.get("snippet", {}).get("title", "")
+                    desc = item.get("snippet", {}).get("description", "")
+
+                    items.append(
+                        {
+                            "url": url,
+                            "title": title,
+                            "snippet": desc,
+                            "id": {"videoId": vid},
+                            "raw": item,
+                        }
+                    )
+                except (KeyError, TypeError) as e:
+                    logger.debug(f"Skipping malformed search result: {e}")
+                    continue
+
+            result = {
+                "items": items,
+                "nextPageToken": response.get("nextPageToken"),
+            }
+
+            self._cache_save(query, {"results": result}, **cache_params)
+            logger.info(f"YouTube search returned {len(items)} results for: {query}")
+            return result
+
+        except HttpError as e:
+            status = getattr(e.resp, "status", None)
+            reason = getattr(e, "reason", "Unknown")
+
+            if status == 403:
+                # Could be quota exceeded OR permissions issue
+                error_details = getattr(e, "error_details", [])
+                is_quota = any("quota" in str(detail).lower() for detail in error_details)
+
+                if is_quota or "quota" in reason.lower():
+                    logger.error("YouTube API quota exceeded")
+                    raise APIQuotaExceeded("YouTube API quota exceeded") from e
+                else:
+                    logger.error(f"YouTube API permission denied: {reason}")
+                    raise APIQuotaExceeded(f"YouTube API key invalid or permission denied: {reason}") from e
+
+            elif status == 400:
+                logger.error(f"YouTube API invalid request: {e}")
+                raise ScraperException(f"YouTube API invalid request: {e}") from e
+            elif status == 404:
+                logger.error(f"YouTube API endpoint not found: {e}")
+                raise ScraperException(f"YouTube API endpoint not found: {e}") from e
+            else:
+                logger.error(f"YouTube API error ({status}): {e}")
+                raise ScraperException(f"YouTube API error ({status}): {e}") from e
+
+        except Exception as e:
+            logger.error(f"YouTube search failed: {e}")
+            raise ScraperException(f"YouTube search failed: {e}") from e
+
+    def search_all(self, query: str, max_total: int = 20) -> List[Dict[str, Any]]:
+        """
+        Fetch up to max_total search results by following nextPageToken.
+
+        Args:
+            query: Search query string
+            max_total: Maximum total results to fetch
+
+        Returns:
+            List of video result dicts
+
+        Example:
+            >>> yt = YouTubeScraper(api_key="YOUR_KEY")
+            >>> all_results = yt.search_all("python tutorials", max_total=50)
+        """
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must be a non-empty string")
+
+        if not isinstance(max_total, int) or max_total <= 0:
+            raise ValueError("max_total must be a positive integer")
+
+        all_items: List[Dict[str, Any]] = []
+        page_token: Optional[str] = None
+        fetched = 0
+
+        while fetched < max_total:
+            try:
+                resp = self.search(
+                    query=query,
+                    max_results=min(50, max_total - fetched),
+                    page_token=page_token,
+                )
+            except APIQuotaExceeded:
+                logger.error("YouTube search_all stopped: quota exceeded")
+                break
+            except ScraperException as e:
+                logger.error(f"YouTube search_all failed: {e}")
+                break
+
+            items = resp.get("items", [])
+            if not items:
+                logger.debug("No more results from YouTube")
+                break
+
+            all_items.extend(items)
+            fetched += len(items)
+            page_token = resp.get("nextPageToken")
+
+            if not page_token or fetched >= max_total:
+                break
+
+        logger.info(f"YouTube search_all fetched {len(all_items)} total results")
+        return all_items[:max_total]
+
+    def get_infobox(self, video_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Get structured metadata for a video using videos.list.
+        Returns a normalized dict, not the raw API response.
+
+        Args:
+            video_id: YouTube video ID
+
+        Returns:
+            Infobox dict or None if video not found
+
+        Example:
+            >>> yt = YouTubeScraper(api_key="YOUR_KEY")
+            >>> info = yt.get_infobox("dQw4w9WgXcQ")
+            >>> print(info['title'], info['views'])
+        """
+        if not video_id or not isinstance(video_id, str):
+            logger.warning("Invalid video_id provided to get_infobox")
+            return None
+
+        # Cache parameters (use video_id as query)
+        cache_params = {"kind": "infobox"}
+
+        # Check cache with video_id as query
+        if self._is_cache_valid(video_id, **cache_params):
+            cached = self._cache_get(video_id, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] YouTube infobox: {video_id}")
+                return cached.get("infobox")
+
+        if not self.youtube:
+            logger.debug("YouTube API unavailable for infobox")
+            return None
+
+        try:
+            resp = self.youtube.videos().list(
+                id=video_id,
+                part="snippet,statistics,contentDetails",
+            ).execute()
+
+            items = resp.get("items", [])
+            if not items:
+                logger.debug(f"Video not found: {video_id}")
+                return None
+
+            item = items[0]
+
+            # Safe extraction with defaults
+            snippet = item.get("snippet", {})
+            statistics = item.get("statistics", {})
+            content_details = item.get("contentDetails", {})
+
+            infobox = {
+                "video_id": video_id,
+                "title": snippet.get("title", ""),
+                "description": snippet.get("description", "")[:500],
+                "channel": snippet.get("channelTitle", ""),
+                "published_at": snippet.get("publishedAt", ""),
+                "duration": content_details.get("duration", ""),
+                "views": int(statistics.get("viewCount", 0)),
+                "likes": int(statistics.get("likeCount", 0)),
+                "comments": int(statistics.get("commentCount", 0)),
+            }
+
+            # Save to cache with video_id as query
+            self._cache_save(video_id, {"infobox": infobox}, **cache_params)
+            return infobox
+
+        except HttpError as e:
+            status = getattr(e.resp, "status", None)
+            if status == 403:
+                logger.error(f"YouTube API permission denied for video {video_id}")
+            elif status == 404:
+                logger.debug(f"Video not found: {video_id}")
+            else:
+                logger.error(f"YouTube infobox failed ({status}): {e}")
+            return None
+        except (KeyError, IndexError, ValueError, TypeError) as e:
+            logger.error(f"YouTube infobox data extraction failed for {video_id}: {e}")
+            return None
+        except Exception as e:
+            logger.error(f"YouTube infobox failed for {video_id}: {e}")
+            return None
+
+    def extract_properties(self, video_id: str, properties: List[str]) -> Dict[str, Any]:
+        """
+        Extract specific statistics properties (e.g. ['viewCount', 'likeCount']).
+
+        Args:
+            video_id: YouTube video ID
+            properties: List of property names to extract
+
+        Returns:
+            Dict with requested properties and their values
+
+        Example:
+            >>> yt = YouTubeScraper(api_key="YOUR_KEY")
+            >>> stats = yt.extract_properties("dQw4w9WgXcQ", ["viewCount", "likeCount"])
+            >>> print(stats)
+        """
+        if not video_id or not isinstance(video_id, str):
+            logger.warning("Invalid video_id provided to extract_properties")
+            return {}
+
+        if not properties:
+            return {}
+
+        # Cache parameters (use video_id as query, properties in params)
+        cache_params = {
+            "kind": "properties",
+            "properties": "|".join(sorted(properties)),  # Sort for consistent cache keys
+        }
+
+        # Check cache with video_id as query
+        if self._is_cache_valid(video_id, **cache_params):
+            cached = self._cache_get(video_id, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] YouTube properties: {video_id}")
+                return cached.get("properties", {})
+
+        if not self.youtube:
+            logger.debug("YouTube API unavailable for properties")
+            return {}
+
+        try:
+            resp = self.youtube.videos().list(
+                id=video_id,
+                part="statistics",
+            ).execute()
+
+            items = resp.get("items", [])
+            if not items:
+                logger.debug(f"Video not found for properties: {video_id}")
+                return {}
+
+            stats = items[0].get("statistics", {})
+            result = {p: stats.get(p) for p in properties if p in stats}
+
+            # Save to cache with video_id as query
+            self._cache_save(video_id, {"properties": result}, **cache_params)
+            return result
+
+        except HttpError as e:
+            status = getattr(e.resp, "status", None)
+            logger.error(f"YouTube stats fetch failed ({status}): {e}")
+            return {}
+        except (KeyError, IndexError) as e:
+            logger.error(f"YouTube stats extraction failed for {video_id}: {e}")
+            return {}
+        except Exception as e:
+            logger.error(f"YouTube stats fetch failed for {video_id}: {e}")
+            return {}
+
+    def search_enriched(
+        self,
+        query: str,
+        category: str = "other",
+        max_results: int = 10,
+        include_infobox: bool = True,
+        include_properties: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Convenience: search + attach infobox/properties as needed.
+
+        Args:
+            query: Search query
+            category: Category filter
+            max_results: Max results to return
+            include_infobox: Whether to fetch infobox data
+            include_properties: List of properties to extract
+
+        Returns:
+            List of enriched video result dicts
+
+        Example:
+            >>> yt = YouTubeScraper(api_key="YOUR_KEY")
+            >>> results = yt.search_enriched(
+            ...     "python tutorials",
+            ...     max_results=5,
+            ...     include_infobox=True,
+            ...     include_properties=["viewCount", "likeCount"]
+            ... )
+        """
+        try:
+            resp = self.search(query=query, category=category, max_results=max_results)
+        except (ScraperException, APIQuotaExceeded) as e:
+            logger.error(f"YouTube search_enriched failed: {e}")
+            return []
+
+        results = resp.get("items", [])
+        enriched: List[Dict[str, Any]] = []
+
+        for r in results:
+            try:
+                # Safe video_id extraction
+                video_id = None
+                if r.get("id", {}).get("videoId"):
+                    video_id = r["id"]["videoId"]
+                elif r.get("raw", {}).get("id", {}).get("videoId"):
+                    video_id = r["raw"]["id"]["videoId"]
+
+                item: Dict[str, Any] = {
+                    "url": r.get("url", ""),
+                    "title": r.get("title", ""),
+                    "snippet": r.get("snippet", ""),
+                }
+
+                if video_id:
+                    if include_infobox:
+                        infobox = self.get_infobox(video_id)
+                        if infobox:
+                            item["infobox"] = infobox
+
+                    if include_properties:
+                        props = self.extract_properties(video_id, include_properties)
+                        if props:
+                            item["properties"] = props
+                else:
+                    logger.debug(f"No video_id found for result: {r.get('title', 'unknown')}")
+
+                enriched.append(item)
+
+            except Exception as e:
+                logger.warning(f"Failed to enrich YouTube result: {e}")
+                # Still append basic item without enrichment
+                enriched.append({
+                    "url": r.get("url", ""),
+                    "title": r.get("title", ""),
+                    "snippet": r.get("snippet", ""),
+                })
+
+        return enriched
