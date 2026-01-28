@@ -18,9 +18,11 @@ import json
 import logging
 import sys
 import webbrowser
+from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum, auto
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 # Third-party imports for Rich UI
 from rich import box
@@ -31,22 +33,24 @@ from rich.table import Table
 from rich.tree import Tree
 
 # Database imports (Retained for cache management commands only)
-from db import CacheManager
-
-# Render imports
-from render import CLIRenderer, ResultType, SearchResult, WebRenderer
+from seri_db import CacheManager, utils
+from seri_scraper import ScraperConfig, WebScraper
 
 # Scraper imports
-from scraper import (
+from seri_search import (
     DuckDuckGoSearch,
-    GoogleScraper,
-    ScraperConfig,
+    GoogleSearch,
     SmartSearch,
-    WebScraper,
-    WikidataScraper,
-    WikipediaScraper,
-    YouTubeScraper,
+    WikidataSearch,
+    WikipediaSearch,
+    YouTubeSearch,
 )
+
+_MAX_DISPLAY_URL = 80
+_HIGH_TRUST_SCORE = 100
+_MID_TRUST_SCORE = 60
+_LOW_TRUST_SCORE = 30
+_MIN_SNIPPET_NUMBER = 200
 
 # ==================== LOGGING & SETUP ====================
 
@@ -58,10 +62,198 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# ==================== DATA CLASSES =======================
+class ResultType(Enum):
+    """Result type categories for efficient grouping."""
+    WEB_SEARCH = auto()  # auto() is faster than string values
+    WIKI = auto()
+    YOUTUBE = auto()
+
+    @property
+    def display_name(self) -> str:
+        """Human-readable name."""
+        return self.name.replace('_', ' ').title()
+
+@dataclass(slots=True, frozen=False)  # slots=True: 20% faster access in 3.13
+class SearchResult:
+    """Unified search result structure across all sources.
+    """
+    title: str
+    url: str
+    snippet: str
+    source: str
+    result_type: ResultType
+    trust_score: int = 0
+    metadata: dict[str, Any] = field(default_factory=dict)
+    timestamp: datetime | None = None
+
+    def __post_init__(self):
+        """Validate and initialize fields with fast path optimization."""
+        # Fast path: validate trust_score (most common case)
+        if not 0 <= self.trust_score <= _HIGH_TRUST_SCORE:
+            self.trust_score = max(0, min(100, self.trust_score))  # Clamp instead of error
+
+        # Lazy timestamp initialization
+        if self.timestamp is None:
+            object.__setattr__(self, 'timestamp', datetime.now())
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to dictionary for JSON serialization.
+
+        Optimized: reuse __dict__ instead of manual field enumeration.
+        """
+        d = {
+            "title": self.title,
+            "url": self.url,
+            "snippet": self.snippet,
+            "source": self.source,
+            "result_type": self.result_type.name.lower(),
+            "trust_score": self.trust_score,
+            "metadata": self.metadata,
+        }
+        if self.timestamp:
+            d["timestamp"] = self.timestamp.isoformat()
+        return d
+
+    @property
+    def short_snippet(self) -> str:
+        """Return truncated snippet (cached via property)."""
+        return self.snippet[:200] if len(self.snippet) > _MIN_SNIPPET_NUMBER else self.snippet
+
+# ==================== CLI RENDERER =======================
+class CLIRenderer:
+    """Clean and fast terminal renderer using Rich."""
+
+    __slots__ = ('console', 'max_snippet_len', 'max_metadata_items')
+
+    def __init__(
+        self,
+        width: int | None = None,
+        max_snippet_len: int = 200,
+        max_metadata_items: int = 10
+    ):
+        super().__init__()
+        self.max_snippet_len = max_snippet_len
+        self.max_metadata_items = max_metadata_items
+
+        self.console = Console(
+            width=width,
+            force_terminal=True,
+            color_system="auto",
+            legacy_windows=False,
+            soft_wrap=True,
+            highlight=False  # Prevents Rich from re-highlighting markup
+        )
+
+    def render(self, results: list[SearchResult]) -> None:
+        """Render results cleanly – direct printing, no capture()."""
+        if not results:
+            self.console.print("[bold yellow]No results found.[/bold yellow]")
+            return
+
+        grouped = self.group_by_type(results)
+
+        # Direct rendering – fastest and cleanest
+        for result_type in (ResultType.WEB_SEARCH, ResultType.WIKI, ResultType.YOUTUBE):
+            if result_type in grouped:
+                self._render_section(result_type, grouped[result_type])
+
+    def group_by_type(self, results: list[SearchResult]) -> dict[ResultType, list[SearchResult]]:
+            """Fast grouping using dictionary setdefault.
+
+            Optimized: single-pass iteration with setdefault.
+            """
+            grouped: dict[ResultType, list[SearchResult]] = {}
+            for result in results:
+                grouped.setdefault(result.result_type, []).append(result)
+            return grouped
+
+    def _render_section(self, result_type: ResultType, results: list[SearchResult]) -> None:
+        """Render a section with clean rule."""
+        titles = {
+            ResultType.WEB_SEARCH: ("Web Search Results", "cyan"),
+            ResultType.WIKI: ("Knowledge Base", "green"),
+            ResultType.YOUTUBE: ("YouTube Results", "red")
+        }
+        title, color = titles[result_type]
+        self.console.rule(f"[bold {color}]{title}[/bold {color}]", style=color)
+
+        if result_type == ResultType.WEB_SEARCH:
+            self._render_web(results)
+        elif result_type == ResultType.WIKI:
+            self._render_wiki(results)
+        elif result_type == ResultType.YOUTUBE:
+            self._render_youtube(results)
+
+    def _render_web(self, results: list[SearchResult]) -> None:
+        """Clean web results – no sanitize, let Rich handle everything."""
+        for idx, r in enumerate(results, 1):
+            emoji = utils.trust_emoji(r.trust_score)
+            color = utils.trust_color(r.trust_score)
+
+            # DO NOT sanitize — Rich handles it safely
+            title = r.title
+            snippet = r.short_snippet
+            url = r.url or "[dim](no url)[/dim]"
+
+            self.console.print(Panel(
+                f"[bold white]{title}[/bold white]\n"
+                f"[dim blue]{url}[/dim blue]\n\n"
+                f"{snippet}\n\n"
+                f"[yellow]Source:[/yellow] {r.source}  {emoji}  [bold {color}]{r.trust_score}/100[/bold {color}]",
+                title=f"[cyan]#{idx}[/cyan]",
+                border_style="bright_blue",
+                padding=(1, 2),
+                expand=False
+            ))
+
+    def _render_wiki(self, results: list[SearchResult]) -> None:
+        """Clean wiki rendering."""
+        for r in results:
+            if r.metadata:
+                table = Table(box=box.SIMPLE, show_header=False, expand=False)
+                table.add_column("Key", style="cyan", width=20)
+                table.add_column("Value", style="white")
+
+                for key, value in list(r.metadata.items())[:self.max_metadata_items]:
+                    table.add_row(str(key), str(value)[:150])
+
+                self.console.print(Panel(
+                    table,
+                    title=f"[bold green]{r.title}[/bold green]",
+                    border_style="green",
+                    padding=1
+                ))
+            else:
+                self.console.print(Panel(
+                    r.short_snippet or "[dim]No description[/dim]",
+                    title=r.title,
+                    border_style="green"
+                ))
+
+            if r.url:
+                self.console.print(f"   [link={r.url}]{r.url}[/link]\n")
+
+    def _render_youtube(self, results: list[SearchResult]) -> None:
+        """Clean YouTube rendering."""
+        for r in results:
+            views = r.metadata.get('views', 'N/A')
+            channel = r.metadata.get('channel', 'Unknown')
+
+            self.console.print(Panel(
+                f"[bold white]{r.title}[/bold white]\n\n"
+                f"[cyan]Channel:[/cyan] {channel}\n"
+                f"[yellow]Views:[/yellow] {views}\n\n"
+                f"{r.short_snippet or '[dim]No description[/dim]'}\n\n"
+                f"[link={r.url}]Watch on YouTube →[/link]",
+                border_style="bright_red",
+                padding=(1, 2),
+                expand=False
+            ))
 
 # ==================== DATA CONVERTERS ====================
 
-def convert_to_search_result(raw_result: Dict[str, Any], source: str, result_type: ResultType) -> SearchResult:
+def convert_to_search_result(raw_result: dict[str, Any], source: str, result_type: ResultType) -> SearchResult:
     """
     Normalize raw dictionary from scrapers into a standardized SearchResult object.
 
@@ -84,7 +276,7 @@ def convert_to_search_result(raw_result: Dict[str, Any], source: str, result_typ
     )
 
 
-def convert_results_batch(raw_results: List[Dict], source: str, result_type: ResultType) -> List[SearchResult]:
+def convert_results_batch(raw_results: list[dict], source: str, result_type: ResultType) -> list[SearchResult]:
     """
     Batch convert a list of raw dictionaries to SearchResult objects.
     """
@@ -104,7 +296,7 @@ def print_banner():
     ))
 
 
-def print_statistics(results: List[SearchResult], query: str, elapsed_time: float):
+def print_statistics(results: list[SearchResult], query: str, elapsed_time: float):
     """
     Display summary statistics for the search session.
 
@@ -130,7 +322,7 @@ def print_statistics(results: List[SearchResult], query: str, elapsed_time: floa
 
 # ==================== LEGACY OUTPUT FORMATTERS ====================
 
-def print_books_legacy(results: List[dict]):
+def print_books_legacy(results: list[dict]):
     """Clean minimalist book formatter for --legacy mode."""
     console.print()
     console.print(f"[bold white]📚 Books[/bold white] [dim]({len(results)} results)[/dim]")
@@ -159,7 +351,7 @@ def print_books_legacy(results: List[dict]):
         console.print()
 
 
-def print_media_legacy(results: List[dict], media_type: str):
+def print_media_legacy(results: list[dict], media_type: str):
     """Clean minimalist media formatter for images/videos/news in --legacy mode."""
     icons = {
         "images": "🖼️",
@@ -180,7 +372,7 @@ def print_media_legacy(results: List[dict], media_type: str):
 
         if url:
             # Truncate long URLs for readability
-            display_url = url if len(url) <= 80 else url[:77] + "..."
+            display_url = url if len(url) <= _MAX_DISPLAY_URL else url[:77] + "..."
             console.print(f"   [blue]{display_url}[/blue]")
 
         # Build metadata string
@@ -389,9 +581,9 @@ Examples:
     search_parser.add_argument("-n", "--num", type=int, default=5, help="Number of results")
     search_parser.add_argument(
         "--output",
-        choices=["rich", "json", "jsonl", "html"],
+        choices=["rich", "json", "jsonl"], #"html"
         default="rich",
-        help="Output format: rich (terminal), json, jsonl, html"
+        help="Output format: rich (terminal), json, jsonl" #html
     )
     search_parser.add_argument("--save", type=Path, help="Save results to file")
     search_parser.add_argument("-q", "--quiet", action="store_true", help="Suppress banner and stats")
@@ -437,7 +629,7 @@ Examples:
     # 2. Parse Arguments
     args = parser.parse_args()
 
-    results: List[SearchResult] = []
+    results: list[SearchResult] = []
     # 3. Command Routing
     if args.command == 'cache':
         handle_cache_command(args)
@@ -558,7 +750,7 @@ Examples:
         print_banner()
 
     start_time = datetime.now()
-    raw_results: List[Dict] = []
+    raw_results: list[dict] = []
 
     try:
         with Progress(
@@ -616,19 +808,19 @@ Examples:
             # === GOOGLE SEARCH ===
             elif args.type == "google":
                 query = f"{args.query} filetype:pdf" if args.pdf_only else args.query
-                scraper = GoogleScraper(config=config)
+                scraper = GoogleSearch(config=config)
                 raw_results = scraper.search(query, limit=args.num)
                 results = convert_results_batch(raw_results, "google", ResultType.WEB_SEARCH)
 
             # === WIKIPEDIA SEARCH ===
             elif args.type == "wiki":
-                scraper = WikipediaScraper(config=config)
+                scraper = WikipediaSearch(config=config)
                 raw_results = scraper.search(args.query, limit=args.num)
                 results = convert_results_batch(raw_results, "wikipedia", ResultType.WIKI)
 
             # === WIKIDATA SEARCH ===
             elif args.type == "wikidata":
-                scraper = WikidataScraper(config=config)
+                scraper = WikidataSearch(config=config)
 
                 # Category Detection
                 if args.category == "auto":
@@ -643,7 +835,7 @@ Examples:
 
             # === YOUTUBE SEARCH ===
             elif args.type == "youtube":
-                scraper = YouTubeScraper(config=config)
+                scraper = YouTubeSearch(config=config)
 
                 if not scraper.api_key:
                     console.print("[yellow]YouTube API key missing → using DuckDuckGo fallback[/yellow]")
@@ -703,16 +895,16 @@ Examples:
         renderer = CLIRenderer()
         renderer.render(results)
 
-    # Case C: HTML output
-    elif args.output == "html" or (args.save and str(args.save).endswith(".html")):
-        renderer = WebRenderer()
-        html = renderer.render(results, title=f"SERI: {args.query}")
+    # # Case C: HTML output
+    # elif args.output == "html" or (args.save and str(args.save).endswith(".html")):
+    #     renderer = WebRenderer()
+    #     html = renderer.render(results, title=f"SERI: {args.query}")
 
-        if args.save:
-            renderer.render_to_file(results, str(args.save), title=f"SERI: {args.query}")
-            console.print(f"[green]✓ Saved HTML → {args.save}[/green]")
-        else:
-            print(html)
+    #     if args.save:
+    #         renderer.render_to_file(results, str(args.save), title=f"SERI: {args.query}")
+    #         console.print(f"[green]✓ Saved HTML → {args.save}[/green]")
+    #     else:
+    #         print(html)
 
     # Case D: JSON output
     elif args.output == "json" or (args.save and str(args.save).endswith(".json")):

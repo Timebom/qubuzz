@@ -27,28 +27,32 @@ import random
 import re
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import requests
 from bs4 import BeautifulSoup
-
-from db import SQLiteManager
-from scraper.config import ScraperConfig
-from scraper.core import WebScraper
-from scraper.error import (
+from seri_db import SQLiteManager
+from seri_scraper.config import (
+    _HTTP_403_FORBIDDEN_ERROR,
+    _HTTP_429_TOO_MANY_REQUEST_ERROR,
+    _MAX_RESULT_LIMIT,
+    ScraperConfig,
+)
+from seri_scraper.core import WebScraper
+from seri_scraper.error import (
     APIQuotaExceeded,
     DatabaseError,
     NetworkError,
     ParsingError,
     ScraperException,
 )
-from scraper.robots import can_fetch
+from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
 # Shared constants
-GOOGLE_CATEGORIES: Dict[str, str] = {
+GOOGLE_CATEGORIES: dict[str, str] = {
     "books": "books ",
     "entertainment": "entertainment ",
     "games": "games ",
@@ -56,7 +60,7 @@ GOOGLE_CATEGORIES: Dict[str, str] = {
     "other": "",
 }
 
-HEADERS_POOL: List[Dict[str, str]] = [
+HEADERS_POOL: list[dict[str, str]] = [
     {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -250,7 +254,7 @@ class GoogleSearchOperators:
         return " ".join(self.parts)
 
     @staticmethod
-    def quick_pdf_search(query: str, site: Optional[str] = None) -> str:
+    def quick_pdf_search(query: str, site: str | None = None) -> str:
         """Quick helper: search for PDFs"""
         ops = GoogleSearchOperators(query).filetype("pdf")
         if site:
@@ -267,7 +271,7 @@ class GoogleSearchOperators:
                 .build())
 
     @staticmethod
-    def quick_news_search(query: str, after_date: Optional[str] = None) -> str:
+    def quick_news_search(query: str, after_date: str | None = None) -> str:
         """Quick helper: recent news"""
         ops = GoogleSearchOperators(query)
         if after_date:
@@ -279,13 +283,13 @@ class GoogleSearchOperators:
 class _GoogleSearchBase:
     """Shared caching, robots, delay logic."""
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         self.config = config or ScraperConfig()
         self.session = requests.Session()
         try:
             self.db = SQLiteManager()
         except Exception as e:
-            raise DatabaseError(f"Failed to initialize database: {e}")
+            raise DatabaseError(f"Failed to initialize database: {e}") from e
         self._check_robots()
 
     def _check_robots(self) -> None:
@@ -296,7 +300,7 @@ class _GoogleSearchBase:
         except Exception as e:
             logger.debug(f"robots.txt check failed: {e}")
 
-    def _is_cache_valid(self, query: str, ttl_hours: Optional[int] = None, **kwargs) -> bool:
+    def _is_cache_valid(self, query: str, ttl_hours: int | None = None, **kwargs) -> bool:
         """
         Check if cache is valid for given query.
 
@@ -332,7 +336,7 @@ class _GoogleSearchBase:
             logger.debug(f"Cache check error: {e}")
             return False
 
-    def _cache_get(self, query: str, **kwargs) -> Optional[Dict[str, Any]]:
+    def _cache_get(self, query: str, **kwargs) -> dict[str, Any] | None:
         """
         Get cached data for query.
 
@@ -352,7 +356,7 @@ class _GoogleSearchBase:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: Dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
         """
         Save data to cache.
 
@@ -385,7 +389,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
     Requires `google_api_key` + `google_cx` in config.
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         super().__init__(config)
         if not (self.config.google_api_key and self.config.google_cx):
             raise ValueError("GoogleSearchAPI requires google_api_key and google_cx")
@@ -396,7 +400,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
         query: str,
         limit: int = 10,
         category: str = "other",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Public convenience method used by main.py and other callers.
 
@@ -416,10 +420,10 @@ class GoogleSearchAPI(_GoogleSearchBase):
     def search_with_operators(
         self,
         base_query: str,
-        operators: Optional[GoogleSearchOperators] = None,
+        operators: GoogleSearchOperators | None = None,
         limit: int = 10,
         category: str = "other",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Search with advanced Google operators.
 
@@ -436,10 +440,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
             ops = GoogleSearchOperators("machine learning").filetype("pdf").site("arxiv.org")
             results = api.search_with_operators("", operators=ops)
         """
-        if operators:
-            final_query = operators.build()
-        else:
-            final_query = base_query
+        final_query = operators.build() if operators else base_query
 
         return self.search(query=final_query, limit=limit, category=category)
 
@@ -448,7 +449,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
         query: str,
         category: str = "other",
         num: int = 10,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Execute Google Custom Search API request"""
         prefix = GOOGLE_CATEGORIES.get(category.lower(), "")
         full_query = prefix + query
@@ -483,13 +484,13 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 error_code = error_info.get("code")
                 error_msg = error_info.get("message", "Unknown error")
 
-                if error_code == 429:
+                if error_code == _HTTP_429_TOO_MANY_REQUEST_ERROR:
                     raise APIQuotaExceeded(f"Google API quota exceeded: {error_msg}")
                 else:
                     raise ScraperException(f"Google API error ({error_code}): {error_msg}")
 
             items = data.get("items", []) or []
-            results: List[Dict[str, Any]] = []
+            results: list[dict[str, Any]] = []
 
             for i in items:
                 link = i.get("link")
@@ -512,7 +513,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
             raise
         except requests.exceptions.HTTPError as e:
             status = e.response.status_code if e.response is not None else None
-            if status in (403, 429):
+            if status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_429_TOO_MANY_REQUEST_ERROR):
                 logger.warning(f"Google API quota/forbidden ({status}): {e}")
                 raise APIQuotaExceeded(f"Google API quota exceeded or forbidden: {e}") from e
             else:
@@ -532,20 +533,20 @@ class GoogleSearchAPI(_GoogleSearchBase):
             raise ScraperException(f"Google API unexpected error: {e}") from e
 
     # Enriched + metadata (shared with scraper)
-    def get_infobox(self, url: str) -> Optional[Dict[str, Any]]:
+    def get_infobox(self, url: str) -> dict[str, Any] | None:
         """Fetch metadata for a URL"""
         if not url or not isinstance(url, str):
             return None
         return self._fetch_page_metadata(url, "infobox")
 
-    def extract_properties(self, url: str, properties: List[str]) -> Dict[str, Any]:
+    def extract_properties(self, url: str, properties: list[str]) -> dict[str, Any]:
         """Extract specific properties from page metadata"""
         if not url or not properties:
             return {}
         infobox = self.get_infobox(url) or {}
         return {p: infobox.get(p) for p in properties if p in infobox}
 
-    def _fetch_page_metadata(self, url: str, kind: str) -> Optional[Dict]:
+    def _fetch_page_metadata(self, url: str, kind: str) -> dict | None:
         """Fetch and parse page metadata"""
         cache_params = {"kind": kind}
         # Use URL as query for metadata caching
@@ -599,14 +600,14 @@ class GoogleSearchAPI(_GoogleSearchBase):
         category: str = "other",
         limit: int = 10,
         include_infobox: bool = True,
-        include_properties: Optional[List[str]] = None,
-    ) -> List[Dict]:
+        include_properties: list[str] | None = None,
+    ) -> list[dict]:
         """Search with enriched metadata"""
         results = self.search_page(query, category, num=limit)
-        enriched: List[Dict[str, Any]] = []
+        enriched: list[dict[str, Any]] = []
 
         for r in results:
-            item: Dict[str, Any] = {
+            item: dict[str, Any] = {
                 "url": r.get("url", ""),
                 "title": r.get("title", ""),
                 "snippet": r.get("snippet", ""),
@@ -627,20 +628,20 @@ class GoogleSearchAPI(_GoogleSearchBase):
         self,
         query: str,
         category: str = "other",
-        scraper: Optional[WebScraper] = None,
+        scraper: WebScraper | None = None,
         max_crawl: int = 5,
-    ) -> List[str]:
+    ) -> list[str]:
         """Search and crawl top results"""
         results = self.search_page(query, category, num=10)
         urls = [r["url"] for r in results[:max_crawl] if r.get("url")]
         return self._crawl_urls(urls, scraper)
 
-    def _crawl_urls(self, urls: List[str], scraper: Optional[WebScraper]) -> List[str]:
+    def _crawl_urls(self, urls: list[str], scraper: WebScraper | None) -> list[str]:
         """Crawl list of URLs"""
         if scraper is None:
             scraper = WebScraper(self.config)
 
-        scraped: List[str] = []
+        scraped: list[str] = []
         for url in urls:
             try:
                 crawl_generator = scraper.scrape(url, max_depth=0, max_pages=1)
@@ -663,12 +664,12 @@ class GoogleSearchScraper(_GoogleSearchBase):
     Uses BeautifulSoup + anti-bot headers.
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         super().__init__(config)
         self.session.headers.update(random.choice(HEADERS_POOL))
 
     def _build_search_url(self, query: str, num: int) -> str:
-        num = min(num, 50)
+        num = min(num, _MAX_RESULT_LIMIT)
         params = {
             "q": query,
             "num": num,
@@ -678,7 +679,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
         }
         return f"{GOOGLE_SEARCH_URL}?{urlencode(params)}"
 
-    def _clean_google_url(self, raw_url: str) -> Optional[str]:
+    def _clean_google_url(self, raw_url: str) -> str | None:
         """
         Clean Google redirect URLs and validate.
 
@@ -732,7 +733,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
         query: str,
         limit: int = 10,
         category: str = "other",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Public convenience method matching GoogleSearchAPI.search.
         Uses HTML scraping instead of the JSON API.
@@ -746,10 +747,10 @@ class GoogleSearchScraper(_GoogleSearchBase):
     def search_with_operators(
         self,
         base_query: str,
-        operators: Optional[GoogleSearchOperators] = None,
+        operators: GoogleSearchOperators | None = None,
         limit: int = 10,
         category: str = "other",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Search with advanced Google operators (scraper version).
 
@@ -762,10 +763,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
         Returns:
             List of search results
         """
-        if operators:
-            final_query = operators.build()
-        else:
-            final_query = base_query
+        final_query = operators.build() if operators else base_query
 
         return self.search(query=final_query, limit=limit, category=category)
 
@@ -774,7 +772,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
         query: str,
         category: str = "other",
         num: int = 10,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Execute HTML scraping search"""
         prefix = GOOGLE_CATEGORIES.get(category.lower(), "")
         full_query = prefix + query
@@ -798,7 +796,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
             resp.raise_for_status()
 
             soup = BeautifulSoup(resp.text, "html.parser")
-            results: List[Dict[str, Any]] = []
+            results: list[dict[str, Any]] = []
 
             for g in soup.find_all("div", class_="g")[:num]:
                 try:
@@ -856,15 +854,15 @@ class GoogleSearchScraper(_GoogleSearchBase):
 
 
 # Unified Facade (recommended for CLI / pipeline)
-class GoogleScraper:
+class GoogleSearch:
     """
     Smart wrapper: tries API → falls back to scraper.
     Use this class everywhere in your code.
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         self.config = config or ScraperConfig()
-        self.api: Optional[GoogleSearchAPI] = None
+        self.api: GoogleSearchAPI | None = None
         self.scraper = GoogleSearchScraper(self.config)
 
         if self.config.google_api_key and self.config.google_cx:

@@ -15,15 +15,20 @@
 import json
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
-
-from db import SQLiteManager
-from scraper.config import ScraperConfig
-from scraper.error import APIQuotaExceeded, DatabaseError, ScraperException
-from scraper.robots import can_fetch
+from seri_db import SQLiteManager
+from seri_scraper.config import (
+    _HTTP_400_BAD_REQUEST_ERROR,
+    _HTTP_403_FORBIDDEN_ERROR,
+    _HTTP_404_NOT_FOUND_ERROR,
+    _MAX_RESULT_LIMIT,
+    ScraperConfig,
+)
+from seri_scraper.error import APIQuotaExceeded, DatabaseError, ScraperException
+from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +41,7 @@ YOUTUBE_CATEGORIES = {
 }
 
 
-class YouTubeScraper:
+class YouTubeSearch:
     """
     Official YouTube Data API v3 wrapper with caching and pagination.
     Uses API key (developerKey) as per search.list/videos.list docs.
@@ -52,9 +57,9 @@ class YouTubeScraper:
 
     def __init__(
         self,
-        api_key: Optional[str] = None,
-        config: Optional[ScraperConfig] = None,
-        db: Optional[SQLiteManager] = None
+        api_key: str | None = None,
+        config: ScraperConfig | None = None,
+        db: SQLiteManager | None = None
     ) -> None:
         """
         Initialize YouTube API client.
@@ -65,7 +70,7 @@ class YouTubeScraper:
             db: SQLiteManager instance (optional)
         """
         self.config = config or ScraperConfig()
-        self.api_key: Optional[str] = api_key or self.config.youtube_api_key
+        self.api_key: str | None = api_key or self.config.youtube_api_key
 
         if not self.api_key:
             logger.warning(
@@ -87,16 +92,14 @@ class YouTubeScraper:
         try:
             self.db = db or SQLiteManager()
         except Exception as e:
-            raise DatabaseError(f"Failed to initialize database: {e}")
+            raise DatabaseError(f"Failed to initialize database: {e}") from e
 
         self._check_robots()
 
     def _check_robots(self) -> None:
-        """Check robots.txt compliance"""
-        if not can_fetch("https://www.youtube.com", user_agent=self.config.user_agent):
+        if not can_fetch("https://en.wikipedia.org", user_agent=self.config.user_agent):
             logger.warning(
-                "YouTube access disallowed by robots.txt for this UA; "
-                "continuing (Data API itself is separate)."
+                "Wikipedia blocked by robots.txt – proceeding (API calls are allowed)"
             )
 
     def _is_cache_valid(self, query: str, **kwargs) -> bool:
@@ -132,7 +135,7 @@ class YouTubeScraper:
             logger.debug(f"Cache check error: {e}")
             return False
 
-    def _cache_get(self, query: str, **kwargs) -> Optional[Dict[str, Any]]:
+    def _cache_get(self, query: str, **kwargs) -> dict[str, Any] | None:
         """
         Get cached data for query.
 
@@ -152,7 +155,7 @@ class YouTubeScraper:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: Dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
         """
         Save data to cache.
 
@@ -176,9 +179,9 @@ class YouTubeScraper:
         self,
         query: str,
         category: str = "other",
-        max_results: Optional[int] = None,
-        page_token: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        max_results: int | None = None,
+        page_token: str | None = None,
+    ) -> dict[str, Any]:
         """
         Search videos using YouTube Data API search.list endpoint.
 
@@ -213,7 +216,7 @@ class YouTubeScraper:
         if max_results is None:
             max_results = self.config.youtube_max_results
 
-        if not isinstance(max_results, int) or max_results <= 0 or max_results > 50:
+        if not isinstance(max_results, int) or max_results <= 0 or max_results > _MAX_RESULT_LIMIT:
             raise ValueError("max_results must be an integer between 1 and 50")
 
         # Cache parameters (SQLiteManager handles key generation)
@@ -246,7 +249,7 @@ class YouTubeScraper:
             )
             response = request.execute()
 
-            items: List[Dict[str, Any]] = []
+            items: list[dict[str, Any]] = []
             for item in response.get("items", []):
                 try:
                     vid = item.get("id", {}).get("videoId")
@@ -284,7 +287,7 @@ class YouTubeScraper:
             status = getattr(e.resp, "status", None)
             reason = getattr(e, "reason", "Unknown")
 
-            if status == 403:
+            if status == _HTTP_403_FORBIDDEN_ERROR:
                 # Could be quota exceeded OR permissions issue
                 error_details = getattr(e, "error_details", [])
                 is_quota = any("quota" in str(detail).lower() for detail in error_details)
@@ -296,10 +299,10 @@ class YouTubeScraper:
                     logger.error(f"YouTube API permission denied: {reason}")
                     raise APIQuotaExceeded(f"YouTube API key invalid or permission denied: {reason}") from e
 
-            elif status == 400:
+            elif status == _HTTP_400_BAD_REQUEST_ERROR:
                 logger.error(f"YouTube API invalid request: {e}")
                 raise ScraperException(f"YouTube API invalid request: {e}") from e
-            elif status == 404:
+            elif status == _HTTP_404_NOT_FOUND_ERROR:
                 logger.error(f"YouTube API endpoint not found: {e}")
                 raise ScraperException(f"YouTube API endpoint not found: {e}") from e
             else:
@@ -310,7 +313,7 @@ class YouTubeScraper:
             logger.error(f"YouTube search failed: {e}")
             raise ScraperException(f"YouTube search failed: {e}") from e
 
-    def search_all(self, query: str, max_total: int = 20) -> List[Dict[str, Any]]:
+    def search_all(self, query: str, max_total: int = 20) -> list[dict[str, Any]]:
         """
         Fetch up to max_total search results by following nextPageToken.
 
@@ -331,8 +334,8 @@ class YouTubeScraper:
         if not isinstance(max_total, int) or max_total <= 0:
             raise ValueError("max_total must be a positive integer")
 
-        all_items: List[Dict[str, Any]] = []
-        page_token: Optional[str] = None
+        all_items: list[dict[str, Any]] = []
+        page_token: str | None = None
         fetched = 0
 
         while fetched < max_total:
@@ -364,7 +367,7 @@ class YouTubeScraper:
         logger.info(f"YouTube search_all fetched {len(all_items)} total results")
         return all_items[:max_total]
 
-    def get_infobox(self, video_id: str) -> Optional[Dict[str, Any]]:
+    def get_infobox(self, video_id: str) -> dict[str, Any] | None:
         """
         Get structured metadata for a video using videos.list.
         Returns a normalized dict, not the raw API response.
@@ -434,9 +437,9 @@ class YouTubeScraper:
 
         except HttpError as e:
             status = getattr(e.resp, "status", None)
-            if status == 403:
+            if status == _HTTP_403_FORBIDDEN_ERROR:
                 logger.error(f"YouTube API permission denied for video {video_id}")
-            elif status == 404:
+            elif status == _HTTP_404_NOT_FOUND_ERROR:
                 logger.debug(f"Video not found: {video_id}")
             else:
                 logger.error(f"YouTube infobox failed ({status}): {e}")
@@ -448,7 +451,7 @@ class YouTubeScraper:
             logger.error(f"YouTube infobox failed for {video_id}: {e}")
             return None
 
-    def extract_properties(self, video_id: str, properties: List[str]) -> Dict[str, Any]:
+    def extract_properties(self, video_id: str, properties: list[str]) -> dict[str, Any]:
         """
         Extract specific statistics properties (e.g. ['viewCount', 'likeCount']).
 
@@ -523,8 +526,8 @@ class YouTubeScraper:
         category: str = "other",
         max_results: int = 10,
         include_infobox: bool = True,
-        include_properties: Optional[List[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        include_properties: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """
         Convenience: search + attach infobox/properties as needed.
 
@@ -554,7 +557,7 @@ class YouTubeScraper:
             return []
 
         results = resp.get("items", [])
-        enriched: List[Dict[str, Any]] = []
+        enriched: list[dict[str, Any]] = []
 
         for r in results:
             try:
@@ -565,7 +568,7 @@ class YouTubeScraper:
                 elif r.get("raw", {}).get("id", {}).get("videoId"):
                     video_id = r["raw"]["id"]["videoId"]
 
-                item: Dict[str, Any] = {
+                item: dict[str, Any] = {
                     "url": r.get("url", ""),
                     "title": r.get("title", ""),
                     "snippet": r.get("snippet", ""),

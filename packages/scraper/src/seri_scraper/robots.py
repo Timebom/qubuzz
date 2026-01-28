@@ -12,16 +12,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import urllib.robotparser
+import asyncio
+import logging
+import time
 import urllib.parse
 import urllib.request
-import logging
-from functools import lru_cache
+import urllib.robotparser
 from collections import OrderedDict
-import time
-import asyncio
+from functools import lru_cache
+
 import aiohttp
 
+_HTTP_ERROR_CODE = 400
 # Simple async cache for robots.txt content keyed by robots_url
 _robots_cache = OrderedDict()
 _robots_cache_lock = asyncio.Lock()
@@ -40,7 +42,7 @@ def can_fetch(
     parsed = urllib.parse.urlparse(url=url)
     if not parsed.scheme or not parsed.netloc:
         return False
-    
+
     robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
     rp = urllib.robotparser.RobotFileParser()
     rp.set_url(robots_url)
@@ -53,7 +55,7 @@ def can_fetch(
             )
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 rp.parse(response.read().decode("utf-8", errors="ignore").splitlines())
-            return rp.can_fetch(user_agent=user_agent, url=url)
+            return rp.can_fetch(useragent=user_agent, url=url)
         except Exception as e:
             if attempt == max_retries:
                 logging.debug(f"robots.txt unreachable for {parsed.netloc}: {e}")
@@ -92,22 +94,26 @@ async def acan_fetch(
     for attempt in range(max_retries + 1):
         try:
             timeout_cfg = aiohttp.ClientTimeout(total=timeout)
-            async with aiohttp.ClientSession(timeout=timeout_cfg, headers={"User-Agent": user_agent}) as session:
-                async with session.get(robots_url) as response:
-                    # Fail-open on 4xx/5xx but cache the empty parser so we don't retry endlessly
-                    if response.status >= 400:
-                        async with _robots_cache_lock:
-                            _robots_cache[robots_url] = rp
-                        return True
-
-                    text = await response.text(errors="ignore")
-                    rp.parse(text.splitlines())
+            async with (
+                aiohttp.ClientSession(
+                    timeout=timeout_cfg,
+                    headers={"User-Agent": user_agent}
+                ) as session,
+                session.get(robots_url) as response
+            ):
+                # Fail-open on 4xx/5xx but cache the empty parser so we don't retry endlessly
+                if response.status >= _HTTP_ERROR_CODE:
+                    async with _robots_cache_lock:
+                        _robots_cache[robots_url] = rp
+                    return True
+                text = await response.text(errors="ignore")
+                rp.parse(text.splitlines())
 
             # Store in async cache
             async with _robots_cache_lock:
                 _robots_cache[robots_url] = rp
 
-            return rp.can_fetch(user_agent=user_agent, url=url)
+            return rp.can_fetch(useragent=user_agent, url=url)
 
         except Exception as e:
             if attempt == max_retries:

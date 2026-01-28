@@ -28,18 +28,21 @@ import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
+
+from seri_db import utils
 
 logger = logging.getLogger(__name__)
 
+_ONE_MB = 1024.0
 
 class CacheManager:
     """Centralized cache management for SERI with unified .seri_cache directory."""
 
     def __init__(
         self,
-        db_path: Optional[Path] = None,
-        cache_root: Optional[Path] = None
+        db_path: Path | None = None,
+        cache_root: Path | None = None
     ):
         """Initialize cache manager.
 
@@ -47,24 +50,20 @@ class CacheManager:
             db_path: Path to SQLite database file
             cache_root: Root directory for all cache files (.seri_cache)
         """
-        self.db_path = db_path or Path(__file__).parent.parent / "seri_user_data.db"
+        self.db_path = db_path or Path(__file__).parents[4] / "seri_user_data.db"
 
         # Centralized cache directory
         self.cache_root = cache_root or Path.home() / ".seri_cache"
-        self.template_cache_dir = self.cache_root / "jinja2"
-        self.html_cache_dir = self.cache_root / "html"
 
         # Ensure cache directories exist
         self._ensure_cache_dirs()
-        self.stats: Dict[str, Any] = {}
+        self.stats: dict[str, Any] = {}
 
     def _ensure_cache_dirs(self):
         """Create cache directories if they don't exist."""
         self.cache_root.mkdir(parents=True, exist_ok=True)
-        self.template_cache_dir.mkdir(parents=True, exist_ok=True)
-        self.html_cache_dir.mkdir(parents=True, exist_ok=True)
 
-    def clear_all(self, verbose: bool = True) -> Dict[str, Any]:
+    def clear_all(self, verbose: bool = True) -> dict[str, Any]:
         """Clear all caches (SQLite + Jinja2 + HTML + LRU).
 
         Args:
@@ -80,8 +79,6 @@ class CacheManager:
             "sqlite_cleared": False,
             "sqlite_size_before": 0,
             "sqlite_size_after": 0,
-            "jinja_files_removed": 0,
-            "html_files_removed": 0,
             "lru_caches_cleared": 0,
             "timestamp": datetime.now().isoformat()
         }
@@ -89,14 +86,6 @@ class CacheManager:
         # Clear SQLite cache
         sqlite_stats = self.clear_sqlite_cache(verbose=verbose)
         stats.update(sqlite_stats)
-
-        # Clear Jinja2 cache
-        jinja_stats = self.clear_jinja_cache(verbose=verbose)
-        stats.update(jinja_stats)
-
-        # Clear HTML cache
-        html_stats = self.clear_html_cache(verbose=verbose)
-        stats.update(html_stats)
 
         # Clear LRU caches
         lru_stats = self.clear_lru_caches(verbose=verbose)
@@ -108,7 +97,7 @@ class CacheManager:
         self.stats = stats
         return stats
 
-    def clear_sqlite_cache(self, vacuum: bool = True, verbose: bool = True) -> Dict[str, Any]:
+    def clear_sqlite_cache(self, vacuum: bool = True, verbose: bool = True) -> dict[str, Any]:
         """Clear SQLite database cache and optionally vacuum.
 
         Args:
@@ -185,88 +174,7 @@ class CacheManager:
 
         return stats
 
-    def clear_jinja_cache(self, verbose: bool = True) -> Dict[str, Any]:
-        """Clear Jinja2 template bytecode cache in .seri_cache/jinja2.
-
-        Args:
-            verbose: Print progress messages
-
-        Returns:
-            Statistics about cleared cache
-        """
-        stats = {"jinja_files_removed": 0}
-
-        if not self.template_cache_dir.exists():
-            if verbose:
-                logger.info(f" ℹ️  No Jinja2 cache found at {self.template_cache_dir}")
-            return stats
-
-        try:
-            # Count cached files
-            cache_files = list(self.template_cache_dir.rglob("*"))
-            file_count = len([f for f in cache_files if f.is_file()])
-
-            if file_count == 0:
-                if verbose:
-                    logger.info(" ℹ️  Jinja2 cache is already empty")
-                return stats
-
-            # Remove cache directory
-            shutil.rmtree(self.template_cache_dir)
-            # Recreate empty directory
-            self.template_cache_dir.mkdir(parents=True, exist_ok=True)
-
-            stats["jinja_files_removed"] = file_count
-
-            if verbose:
-                logger.info(f" ✓ Cleared {file_count} Jinja2 cache files")
-
-        except Exception as e:
-            logger.error(f" ❌ Failed to clear Jinja2 cache: {e}")
-
-        return stats
-
-    def clear_html_cache(self, verbose: bool = True) -> Dict[str, Any]:
-        """Clear disposable HTML output files in .seri_cache/html.
-
-        Args:
-            verbose: Print progress messages
-
-        Returns:
-            Statistics about cleared cache
-        """
-        stats = {"html_files_removed": 0}
-
-        if not self.html_cache_dir.exists():
-            if verbose:
-                logger.info(f" ℹ️  No HTML cache found at {self.html_cache_dir}")
-            return stats
-
-        try:
-            # Count HTML files
-            html_files = list(self.html_cache_dir.glob("*.html"))
-            file_count = len(html_files)
-
-            if file_count == 0:
-                if verbose:
-                    logger.info(" ℹ️  HTML cache is already empty")
-                return stats
-
-            # Remove HTML files
-            for html_file in html_files:
-                html_file.unlink()
-
-            stats["html_files_removed"] = file_count
-
-            if verbose:
-                logger.info(f" ✓ Cleared {file_count} HTML cache files")
-
-        except Exception as e:
-            logger.error(f" ❌ Failed to clear HTML cache: {e}")
-
-        return stats
-
-    def clear_lru_caches(self, verbose: bool = True) -> Dict[str, Any]:
+    def clear_lru_caches(self, verbose: bool = True) -> dict[str, Any]:
         """Clear all @lru_cache decorated functions.
 
         Args:
@@ -279,7 +187,6 @@ class CacheManager:
 
         try:
             # Import modules with cached functions
-            from render import utils
 
             # List of functions with @lru_cache or @cache
             cached_functions = [
@@ -309,7 +216,7 @@ class CacheManager:
 
         return stats
 
-    def get_cache_info(self) -> Dict[str, Any]:
+    def get_cache_info(self) -> dict[str, Any]:
         """Get information about current cache state.
 
         Returns:
@@ -317,8 +224,6 @@ class CacheManager:
         """
         info = {
             "sqlite": {},
-            "jinja": {},
-            "html": {},
             "lru": {}
         }
 
@@ -348,31 +253,8 @@ class CacheManager:
         else:
             info["sqlite"]["exists"] = False
 
-        # Jinja2 info
-        if self.template_cache_dir.exists():
-            cache_files = list(self.template_cache_dir.rglob("*"))
-            info["jinja"]["path"] = str(self.template_cache_dir)
-            info["jinja"]["file_count"] = len([f for f in cache_files if f.is_file()])
-            total_size = sum(f.stat().st_size for f in cache_files if f.is_file())
-            info["jinja"]["size"] = total_size
-            info["jinja"]["size_formatted"] = self._format_bytes(total_size)
-        else:
-            info["jinja"]["exists"] = False
-
-        # HTML cache info
-        if self.html_cache_dir.exists():
-            html_files = list(self.html_cache_dir.glob("*.html"))
-            info["html"]["path"] = str(self.html_cache_dir)
-            info["html"]["file_count"] = len(html_files)
-            total_size = sum(f.stat().st_size for f in html_files)
-            info["html"]["size"] = total_size
-            info["html"]["size_formatted"] = self._format_bytes(total_size)
-        else:
-            info["html"]["exists"] = False
-
         # LRU cache info
         try:
-            from render import utils
 
             lru_info = {}
             cached_functions = [
@@ -402,14 +284,14 @@ class CacheManager:
     def _format_bytes(bytes_size: int) -> str:
         """Format bytes to human-readable string."""
         for unit in ['B', 'KB', 'MB', 'GB']:
-            if bytes_size < 1024.0:
+            if bytes_size < _ONE_MB:
                 return f"{bytes_size:.2f} {unit}"
-            bytes_size /= 1024.0
+            bytes_size /= _ONE_MB
         return f"{bytes_size:.2f} TB"
 
 
 # Convenience functions for direct import
-def clear_cache(db_path: Optional[Path] = None, verbose: bool = True) -> Dict[str, Any]:
+def clear_cache(db_path: Path | None = None, verbose: bool = True) -> dict[str, Any]:
     """Clear all SERI caches (convenience function).
 
     Args:
@@ -423,7 +305,7 @@ def clear_cache(db_path: Optional[Path] = None, verbose: bool = True) -> Dict[st
     return manager.clear_all(verbose=verbose)
 
 
-def get_cache_info(db_path: Optional[Path] = None) -> Dict[str, Any]:
+def get_cache_info(db_path: Path | None = None) -> dict[str, Any]:
     """Get cache information (convenience function).
 
     Args:

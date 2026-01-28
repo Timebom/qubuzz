@@ -31,17 +31,18 @@ import json
 import logging
 import time
 from collections import OrderedDict, deque
+from collections.abc import Generator
 from pathlib import Path
-from typing import Any, Dict, Generator, List, Optional, Tuple
+from typing import Any
 from urllib.parse import urljoin
 
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from bs4 import BeautifulSoup
+from seri_db import SQLiteManager
 
-from db import SQLiteManager
-from scraper.config import ScraperConfig
-from scraper.error import (
+from .config import ScraperConfig
+from .error import (
     DatabaseError,
     InvalidURLError,
     NetworkError,
@@ -49,8 +50,8 @@ from scraper.error import (
     RobotsTxtBlocked,
     ScraperException,
 )
-from scraper.robots import can_fetch
-from scraper.utils import (
+from .robots import can_fetch
+from .utils import (
     content_hash,
     extract_domain,
     extract_text,
@@ -60,7 +61,10 @@ from scraper.utils import (
 )
 
 logger = logging.getLogger(__name__)
-RAW_DIR = Path(__file__).parent.parent / ".seri_cache" / "raw"
+RAW_DIR = Path(__file__).parents[4] / ".seri_cache" / "raw"
+_HTTP_ERROR_CODE = 400
+_CONCURRENT_TASKS_NUMBER = 10
+_EXTRACT_TEXT_LIMIT = 500_000
 
 class BloomFilter:
     """Ultra-fast probabilistic duplicate detector (no false negatives) - Async-safe"""
@@ -78,7 +82,7 @@ class BloomFilter:
         self.exact_cache_size = exact_cache_size
         self._lock = asyncio.Lock()
 
-    def _hashes(self, item: str) -> List[int]:
+    def _hashes(self, item: str) -> list[int]:
         """Generate multiple hash positions"""
         hashes = []
         for i in range(self.hash_count):
@@ -116,17 +120,17 @@ class WebScraper:
     - Integrated error handling with custom exceptions
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         self.config = config or ScraperConfig()
 
         # Use SQLiteManager with proper error handling
         try:
             self.db = SQLiteManager()
         except Exception as e:
-            raise DatabaseError(f"Failed to initialize database: {e}")
+            raise DatabaseError(f"Failed to initialize database: {e}") from e
 
         self.visited = BloomFilter(size=self.config.bloom_filter_size)
-        self.last_fetch: Dict[str, float] = {}
+        self.last_fetch: dict[str, float] = {}
         self.rate_lock = asyncio.Lock()
         self.queue_lock = asyncio.Lock()
 
@@ -137,10 +141,10 @@ class WebScraper:
             logger.warning(f"Failed to create RAW_DIR: {e}")
 
         # Async session (created per scrape() call)
-        self.session: Optional[ClientSession] = None
+        self.session: ClientSession | None = None
 
         # Batch write buffer
-        self._write_buffer: List[Dict[str, Any]] = []
+        self._write_buffer: list[dict[str, Any]] = []
         self._buffer_lock = asyncio.Lock()
         self.BATCH_SIZE = self.config.batch_write_size
 
@@ -196,7 +200,7 @@ class WebScraper:
         self,
         session: ClientSession,
         url: str
-    ) -> Optional[Tuple[bytes, int, str, str]]:
+    ) -> tuple[bytes, int, str, str] | None:
         """
         Async page fetch with PDF + HTML support.
 
@@ -230,7 +234,7 @@ class WebScraper:
                 content_type = resp.headers.get("Content-Type", "").lower()
                 status_code = resp.status
 
-                if status_code >= 400:
+                if status_code >= _HTTP_ERROR_CODE:
                     logger.debug(f"HTTP {status_code}: {url}")
                     return None
 
@@ -257,10 +261,10 @@ class WebScraper:
                 raw_bytes = bytes(content)
                 return raw_bytes, status_code, final_url, content_type
 
-        except asyncio.TimeoutError:
-            raise NetworkError("Timeout fetching page", url=url)
+        except TimeoutError:
+            raise NetworkError("Timeout fetching page", url=url) from None
         except aiohttp.ClientError as e:
-            raise NetworkError(f"Client error: {e}", url=url)
+            raise NetworkError(f"Client error: {e}", url=url) from e
         except Exception as e:
             logger.debug(f"Fetch error {url}: {type(e).__name__}: {e}")
             return None
@@ -268,13 +272,13 @@ class WebScraper:
     async def _store_page_async(
         self,
         url: str,
-        html_content: Optional[str] = None,
-        plain_text: Optional[str] = None,
-        markdown_content: Optional[str] = None,
-        json_structure: Optional[str] = None,
-        title: Optional[str] = None,
-        status_code: Optional[int] = None,
-        error_message: Optional[str] = None,
+        html_content: str | None = None,
+        plain_text: str | None = None,
+        markdown_content: str | None = None,
+        json_structure: str | None = None,
+        title: str | None = None,
+        status_code: int | None = None,
+        error_message: str | None = None,
         skip_unchanged: bool = True
     ) -> bool:
         """
@@ -317,7 +321,7 @@ class WebScraper:
             return True
 
         except Exception as e:
-            raise DatabaseError(f"Failed to store page: {e}", url=url)
+            raise DatabaseError(f"Failed to store page: {e}", url=url) from e
 
     async def _flush_buffer(self):
         """Write buffered pages to DB in one transaction"""
@@ -340,15 +344,15 @@ class WebScraper:
             # Re-add failed items back to buffer for retry
             async with self._buffer_lock:
                 self._write_buffer.extend(buffer_copy)
-            raise DatabaseError(f"Failed to flush buffer: {e}")
+            raise DatabaseError(f"Failed to flush buffer: {e}") from e
 
     async def _scrape_async(
         self,
         start_url: str,
         max_depth: int,
-        max_pages: Optional[int],
+        max_pages: int | None,
         skip_unchanged: bool
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Async BFS crawl with concurrent fetching.
 
@@ -366,7 +370,7 @@ class WebScraper:
         try:
             start = normalize_url(start_url)
         except Exception as e:
-            raise InvalidURLError(f"Invalid URL: {e}", url=start_url)
+            raise InvalidURLError(f"Invalid URL: {e}", url=start_url) from e
 
         if not start.startswith(("http://", "https://")):
             raise InvalidURLError("Invalid URL scheme", url=start)
@@ -403,7 +407,7 @@ class WebScraper:
 
             while queue or pending_tasks:
                 # Launch fetch tasks concurrently (up to 10 at once)
-                while queue and len(pending_tasks) < 10:
+                while queue and len(pending_tasks) < _CONCURRENT_TASKS_NUMBER:
                     if max_pages and len(scraped_urls) >= max_pages:
                         break
 
@@ -457,7 +461,7 @@ class WebScraper:
         max_depth: int,
         queue: deque,
         skip_unchanged: bool
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Process a single URL: fetch, parse (HTML or PDF), store, extract links.
 
@@ -487,44 +491,35 @@ class WebScraper:
         if "application/pdf" in content_type.lower() or final_url.lower().endswith(".pdf"):
             html_content = None  # Do not store binary PDF as HTML
             try:
-                # Try Docling first
-                try:
-                    from scraper.docling_parser import get_docling_parser
-                    parser = get_docling_parser()
-                    parsed = parser.parse_bytes(
-                        raw_bytes,
-                        filename=final_url.split("/")[-1] or "document.pdf"
-                    )
+                from .docling_parser import get_docling_parser
 
-                    title = parsed.get("title", "PDF Document")
-                    markdown_content = parsed.get("markdown", "")
-                    plain_text = markdown_content  # Use MD as plain text for PDFs
-                    json_structure = json.dumps(parsed.get("json", {})) if parsed.get("json") else None
+                parser = get_docling_parser()
+                parsed = parser.parse_bytes(
+                    raw_bytes,
+                    filename=final_url.split("/")[-1] or "document.pdf"
+                )
 
-                    logger.info(f"[PDF] Parsed with Docling → {len(plain_text)} chars")
+                title = parsed.get("title", "PDF Document")
+                markdown_content = parsed.get("markdown", "")
+                plain_text = markdown_content  # Use MD as plain text for PDFs
+                json_structure = json.dumps(parsed.get("json", {})) if parsed.get("json") else None
 
-                except ImportError:
-                    # Fallback to PyMuPDF
-                    logger.warning("Docling not installed, falling back to PyMuPDF")
-                    import pymupdf as fitz
-                    doc = fitz.open(stream=raw_bytes, filetype="pdf")
-                    title = final_url.split("/")[-1]
-                    plain_text = "\n\n".join(page.get_text() for page in doc)
-                    doc.close()
+                logger.info(f"[PDF] Parsed with Docling → {len(plain_text)} chars, {parsed.get('page_count', 0)} pages")
 
             except ImportError as e:
-                logger.error(f"PDF parsing libraries not installed: {e}")
-                return None
+                # Docling not available, this is expected in some environments
+                raise ValueError("PDF parsing requires Docling installation") from e
             except Exception as e:
-                logger.warning(f"PDF parsing failed for {final_url}: {e}")
-                return None
+                # Parsing failed for this specific PDF
+                logger.error(f"[PDF] Failed to parse {final_url}: {e}")
+                raise ValueError(f"Failed to parse PDF: {e}") from e
 
         # === HTML HANDLING ===
         else:
             try:
                 html_string = raw_bytes.decode("utf-8", errors="replace")
             except Exception as e:
-                raise ParsingError(f"Failed to decode HTML: {e}", url=final_url)
+                raise ParsingError(f"Failed to decode HTML: {e}", url=final_url) from e
 
             if not html_string:
                 return None
@@ -532,12 +527,12 @@ class WebScraper:
             try:
                 soup = BeautifulSoup(html_string, "lxml")
                 title = soup.title.string.strip() if soup.title and soup.title.string else ""
-                plain_text = extract_text(soup) if len(html_string) < 500_000 else ""
+                plain_text = extract_text(soup) if len(html_string) < _EXTRACT_TEXT_LIMIT else ""
                 html_content = html_string
 
                 # Use docling for HTML as well (for MD + JSON structure)
                 try:
-                    from scraper.docling_parser import get_docling_parser
+                    from .docling_parser import get_docling_parser
                     parser = get_docling_parser()
                     parsed_html = parser.parse_html(html_string, url=final_url)
                     markdown_content = parsed_html.get("markdown")
@@ -547,7 +542,7 @@ class WebScraper:
                     # Not critical, continue without MD/JSON
 
             except Exception as e:
-                raise ParsingError(f"Failed to parse HTML: {e}", url=final_url)
+                raise ParsingError(f"Failed to parse HTML: {e}", url=final_url) from e
 
         # === STORE IN DB ===
         try:
@@ -602,8 +597,8 @@ class WebScraper:
     def scrape(
         self,
         start_url: str,
-        max_depth: Optional[int] = None,
-        max_pages: Optional[int] = None,
+        max_depth: int | None = None,
+        max_pages: int | None = None,
         skip_unchanged: bool = True,
     ) -> Generator[str, None, None]:
         """
@@ -641,8 +636,7 @@ class WebScraper:
             )
 
             # Yield results
-            for url in urls:
-                yield url
+            yield from urls
 
         finally:
             loop.close()
@@ -651,11 +645,11 @@ class WebScraper:
     def scrape_enriched(
         self,
         start_url: str,
-        max_depth: Optional[int] = None,
-        max_pages: Optional[int] = None,
+        max_depth: int | None = None,
+        max_pages: int | None = None,
         include_metadata: bool = False,
         skip_unchanged: bool = True,
-    ) -> Generator[Dict[str, Any], None, None]:
+    ) -> Generator[dict[str, Any], None, None]:
         """Enriched crawl with metadata"""
         for url in self.scrape(start_url, max_depth, max_pages, skip_unchanged):
             if include_metadata:
@@ -673,7 +667,7 @@ class WebScraper:
             else:
                 yield {"url": url}
 
-    def get_cached_page(self, url: str) -> Optional[Dict[str, Any]]:
+    def get_cached_page(self, url: str) -> dict[str, Any] | None:
         """
         Retrieve cached page from DB using SQLiteManager.
 

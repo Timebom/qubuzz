@@ -18,6 +18,8 @@ DB layer for Seri:
 - CacheManager -> cache history
 """
 
+# from utils import get_trust_level, sanitize_terminal, trust_color, trust_emoji
+from . import utils
 from .cache_manager import CacheManager, clear_cache, get_cache_info
 from .sqlite_manager import SQLiteManager
 
@@ -25,5 +27,6 @@ __all__ = [
     "SQLiteManager",
     "CacheManager",
     "clear_cache",
-    "get_cache_info"
+    "get_cache_info",
+    "utils"
 ]

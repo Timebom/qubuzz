@@ -18,13 +18,11 @@ Scraper Error Classes.
 Comprehensive exception hierarchy for SERI scraper package.
 All scraper modules should raise these exceptions for consistent error handling.
 """
-from typing import Optional
-
 
 class ScraperException(Exception):
     """Base exception for scraper-related errors."""
 
-    def __init__(self, message: str, source: Optional[str] = None, url: Optional[str] = None):
+    def __init__(self, message: str, source: str | None = None, url: str | None = None):
         self.message = message
         self.source = source
         self.url = url

@@ -8,3 +8,9 @@ wheels/
 
 # Virtual environments
 .venv
+uv.lock
+
+# Databases
+*.sqlite3
+*.sqlite
+*.db

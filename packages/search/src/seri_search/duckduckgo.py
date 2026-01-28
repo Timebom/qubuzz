@@ -30,15 +30,14 @@ import logging
 import random
 import time
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Literal
 
 from ddgs import DDGS
-
-from db import SQLiteManager
-from scraper.config import ScraperConfig
-from scraper.core import WebScraper
-from scraper.error import DatabaseError, ScraperException
-from scraper.robots import can_fetch
+from seri_db import SQLiteManager
+from seri_scraper.config import _MAX_RESULT_LIMIT, ScraperConfig
+from seri_scraper.core import WebScraper
+from seri_scraper.error import DatabaseError, ScraperException
+from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +142,7 @@ class DuckDuckGoOperators:
         return " ".join(self.parts)
 
     @staticmethod
-    def quick_pdf_search(query: str, site: Optional[str] = None) -> str:
+    def quick_pdf_search(query: str, site: str | None = None) -> str:
         """Quick helper: search for PDFs"""
         ops = DuckDuckGoOperators(query).filetype("pdf")
         if site:
@@ -170,13 +169,13 @@ class _DuckDuckGoBase:
 
     def __init__(
         self,
-        config: Optional[ScraperConfig] = None
+        config: ScraperConfig | None = None
     ):
         self.config = config or ScraperConfig()
         try:
             self.db = SQLiteManager()
         except Exception as e:
-            raise DatabaseError(f"Failed to initialize database: {e}")
+            raise DatabaseError(f"Failed to initialize database: {e}") from e
         self._check_robots()
 
     def _check_robots(self):
@@ -217,7 +216,7 @@ class _DuckDuckGoBase:
             logger.debug(f"Cache check error: {e}")
             return False
 
-    def _cache_get(self, query: str, **kwargs) -> Optional[Dict[str, Any]]:
+    def _cache_get(self, query: str, **kwargs) -> dict[str, Any] | None:
         """
         Get cached data for query.
 
@@ -237,7 +236,7 @@ class _DuckDuckGoBase:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: Dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
         """
         Save data to cache.
 
@@ -269,7 +268,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
     High-quality, fast path using ddgs with rich results.
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None):
+    def __init__(self, config: ScraperConfig | None = None):
         super().__init__(config)
         try:
             # Initialize ddgs with proper parameters for v9.x
@@ -293,7 +292,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         limit: int = 10,
         region: str = "us-en",
         backend: str = "duckduckgo",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Main text search with multi-engine backend support.
 
@@ -314,7 +313,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
 
-        if not isinstance(limit, int) or limit <= 0 or limit > 30:
+        if not isinstance(limit, int) or limit <= 0 or limit > _MAX_RESULT_LIMIT-20:
             raise ValueError("limit must be an integer between 1 and 30")
 
         if not self.ddgs:
@@ -378,12 +377,12 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
     def search_with_operators(
         self,
         base_query: str,
-        operators: Optional[DuckDuckGoOperators] = None,
+        operators: DuckDuckGoOperators | None = None,
         limit: int = 10,
         category: str = "other",
         region: str = "us-en",
         backend: str = "duckduckgo",
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Search with advanced DuckDuckGo operators.
 
@@ -402,10 +401,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
             ops = DuckDuckGoOperators("privacy").filetype("pdf").site("eff.org")
             results = api.search_with_operators("", operators=ops)
         """
-        if operators:
-            final_query = operators.build()
-        else:
-            final_query = base_query
+        final_query = operators.build() if operators else base_query
 
         return self.search(
             query=final_query,
@@ -421,7 +417,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         limit: int = 10,
         region: str = "us-en",
         backend: str = "duckduckgo"
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Search for images"""
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
@@ -482,7 +478,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         limit: int = 10,
         region: str = "us-en",
         backend: str = "duckduckgo"
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Search for videos"""
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
@@ -549,7 +545,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         limit: int = 10,
         region: str = "us-en",
         backend: str = "duckduckgo"
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Search for news articles"""
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
@@ -610,7 +606,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         page: int = 1,
         limit: int = 10,
         backend: str = "auto"
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Search for books using ddgs 9.x books() method.
 
@@ -676,7 +672,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
             logger.error(f"DDG Books search failed: {e}")
             raise ScraperException(f"DuckDuckGo books search failed: {e}") from e
 
-    def get_infobox(self, url: str) -> Optional[Dict[str, Any]]:
+    def get_infobox(self, url: str) -> dict[str, Any] | None:
         """
         Fetch basic metadata for a result URL using the WebScraper cache.
         """
@@ -715,7 +711,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         category: str = "other",
         limit: int = 10,
         include_infobox: bool = True,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Search with enriched metadata from page crawls"""
         try:
             results = self.search(query, category=category, limit=limit)
@@ -745,9 +741,9 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         self,
         query: str,
         category: str = "other",
-        scraper: Optional[WebScraper] = None,
+        scraper: WebScraper | None = None,
         max_crawl: int = 5,
-    ) -> List[str]:
+    ) -> list[str]:
         """Search and crawl top results"""
         if scraper is None:
             scraper = WebScraper(self.config)
@@ -796,7 +792,7 @@ class DuckDuckGoSearch:
     Matches GoogleScraper interface exactly.
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None):
+    def __init__(self, config: ScraperConfig | None = None):
         self.config = config or ScraperConfig()
         self.api = DuckDuckGoAPI(self.config)
         self.fallback = DuckDuckGoScraperFallback(self.config)

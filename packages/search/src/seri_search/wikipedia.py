@@ -23,30 +23,34 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import quote
 
 import requests
 from bs4 import BeautifulSoup
-
-from db import SQLiteManager
-from scraper.config import ScraperConfig
-from scraper.core import WebScraper
-from scraper.error import (
+from seri_db import SQLiteManager
+from seri_scraper.config import (
+    _HTTP_429_TOO_MANY_REQUEST_ERROR,
+    _HTTP_503_SERVICE_UNAVAILABLE_ERROR,
+    _HTTP_504_GATEWAY_TIMEOUT_ERROR,
+    ScraperConfig,
+)
+from seri_scraper.core import WebScraper
+from seri_scraper.error import (
     APIQuotaExceeded,
     DatabaseError,
     NetworkError,
     ParsingError,
     ScraperException,
 )
-from scraper.robots import can_fetch
+from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
 WIKIPEDIA_API = "https://en.wikipedia.org/w/api.php"
 
 # Category → Search prefix mapping
-CATEGORY_PREFIXES: Dict[str, str] = {
+CATEGORY_PREFIXES: dict[str, str] = {
     "books": "Book:",
     "entertainment": "Category:Entertainment",
     "games": "Category:Video games",
@@ -55,7 +59,7 @@ CATEGORY_PREFIXES: Dict[str, str] = {
 }
 
 
-class WikipediaScraper:
+class WikipediaSearch:
     """
     Wikipedia API wrapper with category segregation.
     Uses official MediaWiki API.
@@ -68,7 +72,7 @@ class WikipediaScraper:
         - Search and crawl integration
     """
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         """
         Initialize Wikipedia API client.
 
@@ -86,7 +90,7 @@ class WikipediaScraper:
         try:
             self.db = SQLiteManager()
         except Exception as e:
-            raise DatabaseError(f"Failed to initialize database: {e}")
+            raise DatabaseError(f"Failed to initialize database: {e}") from e
 
         self._check_robots()
 
@@ -129,7 +133,7 @@ class WikipediaScraper:
             logger.debug(f"Cache check error: {e}")
             return False
 
-    def _cache_get(self, query: str, **kwargs) -> Optional[Dict[str, Any]]:
+    def _cache_get(self, query: str, **kwargs) -> dict[str, Any] | None:
         """
         Get cached data for query.
 
@@ -149,7 +153,7 @@ class WikipediaScraper:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: Dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
         """
         Save data to cache.
 
@@ -204,7 +208,7 @@ class WikipediaScraper:
         query: str,
         category: str = "other",
         limit: int = 10,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Search Wikipedia with optional category boosting.
 
@@ -265,7 +269,7 @@ class WikipediaScraper:
             "srprop": "snippet|titlesnippet",
         }
 
-        resp: Optional[requests.Response] = None
+        resp: requests.Response | None = None
         try:
             resp = self.session.get(WIKIPEDIA_API, params=params, timeout=10)
             resp.raise_for_status()
@@ -282,7 +286,7 @@ class WikipediaScraper:
                 else:
                     raise ScraperException(f"Wikipedia API error ({error_code}): {error_msg}")
 
-            results: List[Dict[str, Any]] = []
+            results: list[dict[str, Any]] = []
             search_results = data.get("query", {}).get("search", [])
 
             if not search_results:
@@ -328,11 +332,11 @@ class WikipediaScraper:
 
         except requests.exceptions.HTTPError as e:
             status = resp.status_code if resp is not None else None
-            if status == 429:
+            if status == _HTTP_429_TOO_MANY_REQUEST_ERROR:
                 # Treat HTTP 429 as quota/rate-limit exceeded
                 logger.error(f"Wikipedia API rate limit exceeded: {e}")
                 raise APIQuotaExceeded("Wikipedia API rate limit exceeded") from e
-            elif status in (503, 504):
+            elif status in (_HTTP_503_SERVICE_UNAVAILABLE_ERROR, _HTTP_504_GATEWAY_TIMEOUT_ERROR):
                 # Service temporarily unavailable
                 logger.error(f"Wikipedia API temporarily unavailable ({status}): {e}")
                 raise ScraperException(f"Wikipedia API temporarily unavailable ({status})") from e
@@ -360,9 +364,9 @@ class WikipediaScraper:
         self,
         query: str,
         category: str = "other",
-        scraper: Optional[WebScraper] = None,
+        scraper: WebScraper | None = None,
         max_crawl: int = 5,
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Search + feed URLs to WebScraper.
 
@@ -392,7 +396,7 @@ class WikipediaScraper:
             return []
 
         urls = [r["url"] for r in results[:max_crawl]]
-        scraped: List[str] = []
+        scraped: list[str] = []
 
         for url in urls:
             try:

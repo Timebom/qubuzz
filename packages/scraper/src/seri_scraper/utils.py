@@ -12,14 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import hashlib
-import re
-from urllib.parse import urlparse
-from pathlib import Path
-from typing import Optional
-from io import BytesIO
 import gzip
+import hashlib
 import logging
+import re
+from io import BytesIO
+from pathlib import Path
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +84,7 @@ def extract_text(soup) -> str:
     return text.strip()
 
 
-def is_text_html(content_type: Optional[str]) -> bool:
+def is_text_html(content_type: str | None) -> bool:
     if not content_type:
         return False
     lowered = content_type.lower()

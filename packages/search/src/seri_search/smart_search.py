@@ -12,17 +12,25 @@
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import urlparse
 
-from scraper.config import ScraperConfig
-from scraper.core import WebScraper
-from scraper.duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
-from scraper.error import APIQuotaExceeded, ScraperException
-from scraper.Google import GoogleScraper, GoogleSearchOperators
-from scraper.wikidata import WikidataScraper
-from scraper.wikipedia import WikipediaScraper
-from scraper.youtube import YouTubeScraper
+from seri_scraper.config import (
+    _ENTITY_COUNT_NUMBER,
+    _HIGH_WORD_COUNT,
+    _MID_WORD_COUNT,
+    _QUERY_MINIMUM_LENGTH_LIMIT,
+    _SMALL_WORD_COUNT,
+    ScraperConfig,
+)
+from seri_scraper.core import WebScraper
+from seri_scraper.error import APIQuotaExceeded, ScraperException
+
+from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
+from .Google import GoogleSearch, GoogleSearchOperators
+from .wikidata import WikidataSearch
+from .wikipedia import WikipediaSearch
+from .youtube import YouTubeSearch
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +42,7 @@ class SearchResult:
     domain: str
     source: str  # google, ddg, wiki, etc.
     trust_score: int  # 0-100
-    published_at: Optional[str] = None
+    published_at: str | None = None
     result_type: str = "web"  # web, pdf, video, wiki, paper
 
     def __post_init__(self):
@@ -61,7 +69,7 @@ class QueryIntent:
     confidence: float = 0.5  # 0.0-1.0
 
     # Linguistic analysis
-    entities: List[str] = field(default_factory=list)  # Extracted named entities
+    entities: list[str] = field(default_factory=list)  # Extracted named entities
     temporal: str = "none"  # recent, historical, none
     complexity: str = "moderate"  # simple, moderate, complex
     question_type: str = "none"  # who, what, when, where, why, how, none
@@ -76,12 +84,12 @@ class QueryIntent:
     crawl_depth: int = 0  # 0, 1, or 2
 
     # Engine preferences
-    optimal_engines: List[str] = field(default_factory=lambda: ["google", "ddg"])
+    optimal_engines: list[str] = field(default_factory=lambda: ["google", "ddg"])
     search_strategy: str = "targeted"  # targeted, broad, multi-strategy
 
     # Ranking preferences
-    rank_by: List[str] = field(default_factory=lambda: ["trust_score", "date"])
-    prioritize_sources: List[str] = field(default_factory=list)
+    rank_by: list[str] = field(default_factory=lambda: ["trust_score", "date"])
+    prioritize_sources: list[str] = field(default_factory=list)
 
     # Caching strategy
     cache_ttl_hours: int = 24  # Dynamic based on content type
@@ -173,17 +181,17 @@ class SmartSearch:
     The ultimate research orchestrator.
     Routes, dedupes, ranks, enriches, and returns only the best sources.
     """
-    def __init__(self, config: Optional[ScraperConfig] = None):
+    def __init__(self, config: ScraperConfig | None = None):
         self.config = config or ScraperConfig()
-        self.google = GoogleScraper(self.config)
+        self.google = GoogleSearch(self.config)
         self.ddg = DuckDuckGoSearch(self.config)
-        self.wiki = WikipediaScraper(self.config)
-        self.wikidata = WikidataScraper(self.config)
-        self.youtube = YouTubeScraper(config=self.config) if self.config.youtube_api_key else None
+        self.wiki = WikipediaSearch(self.config)
+        self.wikidata = WikidataSearch(self.config)
+        self.youtube = YouTubeSearch(config=self.config) if self.config.youtube_api_key else None
         self.web = WebScraper(self.config)
 
         self._seen_urls = set()
-        self._results_buffer: List[SearchResult] = []
+        self._results_buffer: list[SearchResult] = []
         self._youtube_quota_exhausted = False
 
     # ============================================================================
@@ -241,7 +249,7 @@ class SmartSearch:
         logger.debug(f"Query analysis: {intent}")
         return intent
 
-    def _extract_entities(self, query: str) -> List[str]:
+    def _extract_entities(self, query: str) -> list[str]:
         """Extract named entities using simple pattern matching."""
         entities = []
         # Extract quoted phrases
@@ -310,9 +318,9 @@ class SmartSearch:
         has_question = intent.question_type != "none"
         has_operators = any(op in query for op in ['"', 'AND', 'OR', 'NOT'])
 
-        if word_count <= 2 and entity_count == 0 and not has_question:
+        if word_count <= _SMALL_WORD_COUNT and entity_count == 0 and not has_question:
             return "simple"
-        if (word_count >= 6 or entity_count >= 3 or has_operators or (has_question and word_count >= 8)):
+        if (word_count >= _MID_WORD_COUNT or entity_count >= _ENTITY_COUNT_NUMBER or has_operators or (has_question and word_count >= _HIGH_WORD_COUNT)):
             return "complex"
         return "moderate"
 
@@ -358,7 +366,7 @@ class SmartSearch:
             confidence += 0.2
         if intent.temporal != "none":
             confidence += 0.1
-        if len(query.split()) >= 5:
+        if len(query.split()) >= _QUERY_MINIMUM_LENGTH_LIMIT:
             confidence += 0.1
         return min(1.0, confidence)
 
@@ -386,7 +394,7 @@ class SmartSearch:
         if any(w in query for w in ["what is", "define", "definition", "explain"]):
             intent.needs_wiki = True
 
-    def _select_optimal_engines(self, intent: QueryIntent) -> List[str]:
+    def _select_optimal_engines(self, intent: QueryIntent) -> list[str]:
         """Select optimal search engines."""
         engine_map = {
             "person": ["wiki", "wikidata", "google", "ddg"],
@@ -445,9 +453,9 @@ class SmartSearch:
     def _collect_from_engine_sync(
         self,
         engine_name: str,
-        results: List[Dict[str, Any]],
+        results: list[dict[str, Any]],
         result_type: str = "web"
-    ) -> List[SearchResult]:
+    ) -> list[SearchResult]:
         """Synchronous collection from engine results"""
         collected = []
         try:
@@ -487,7 +495,7 @@ class SmartSearch:
         self,
         query: str,
         max_results: int
-    ) -> List[SearchResult]:
+    ) -> list[SearchResult]:
         """
         Search videos with YouTube API → DDG fallback.
 
@@ -531,7 +539,7 @@ class SmartSearch:
         return self._search_ddg_videos(query, max_results)
 
 
-    def _search_ddg_videos(self, query: str, max_results: int) -> List[SearchResult]:
+    def _search_ddg_videos(self, query: str, max_results: int) -> list[SearchResult]:
         """
         DuckDuckGo video search helper.
 
@@ -567,12 +575,12 @@ class SmartSearch:
         self,
         query: str,
         auto_detect: bool = False,
-        max_results: Optional[int] = None,
-        include_pdfs: Optional[bool] = None,
-        include_wiki: Optional[bool] = None,
-        include_youtube: Optional[bool] = None,
-        deep_crawl: Optional[bool] = None,
-    ) -> List[SearchResult]:
+        max_results: int | None = None,
+        include_pdfs: bool | None = None,
+        include_wiki: bool | None = None,
+        include_youtube: bool | None = None,
+        deep_crawl: bool | None = None,
+    ) -> list[SearchResult]:
         """
         One call → best possible results from all trusted engines.
 
@@ -588,7 +596,7 @@ class SmartSearch:
         Returns:
             List of ranked SearchResult objects
         """
-        intent: Optional[QueryIntent] = None
+        intent: QueryIntent | None = None
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
 
@@ -752,7 +760,7 @@ class SmartSearch:
         query: str,
         max_results: int = 20,
         include_preprints: bool = True,
-    ) -> List[SearchResult]:
+    ) -> list[SearchResult]:
         """
         Academic-focused search with operators.
         Prioritizes papers, preprints, and scholarly articles.
@@ -792,8 +800,8 @@ class SmartSearch:
         self,
         query: str,
         max_results: int = 20,
-        recent_days: Optional[int] = 30,
-    ) -> List[SearchResult]:
+        recent_days: int | None = 30,
+    ) -> list[SearchResult]:
         """
         News-focused search with recency filter.
         """
@@ -833,7 +841,7 @@ class SmartSearch:
         query: str,
         max_results: int = 20,
         include_github: bool = True,
-    ) -> List[SearchResult]:
+    ) -> list[SearchResult]:
         """
         Tech/developer-focused search.
         Prioritizes documentation, Stack Overflow, GitHub.
@@ -869,7 +877,7 @@ class SmartSearch:
         )
         return ranked[:max_results]
 
-    def _deep_crawl_top_results_sync(self, results: List[SearchResult]):
+    def _deep_crawl_top_results_sync(self, results: list[SearchResult]):
         """Fetch full text for top results (synchronous)"""
         for r in results:
             if r.result_type in ("web", "pdf", "wiki"):
@@ -881,7 +889,7 @@ class SmartSearch:
                 except Exception as e:
                     logger.debug(f"Failed to crawl {r.url}: {e}")
 
-    def get_full_texts(self, results: List[SearchResult]) -> Dict[str, str]:
+    def get_full_texts(self, results: list[SearchResult]) -> dict[str, str]:
         """Return {url: plain_text} for already-crawled pages"""
         texts = {}
         for r in results:
@@ -893,7 +901,7 @@ class SmartSearch:
                 logger.debug(f"Failed to get cached page for {r.url}: {e}")
         return texts
 
-    def build_rag_context(self, results: List[SearchResult], max_chars: int = 80_000) -> str:
+    def build_rag_context(self, results: list[SearchResult], max_chars: int = 80_000) -> str:
         """
         Build citation-rich context for LLM.
 
@@ -928,7 +936,7 @@ class SmartSearch:
         self,
         query: str,
         max_results: int = 20,
-    ) -> Dict[str, List[SearchResult]]:
+    ) -> dict[str, list[SearchResult]]:
         """
         Search across all modalities and return categorized results.
 

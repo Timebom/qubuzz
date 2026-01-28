@@ -1,0 +1,28 @@
+[project]
+name = "seri-scraper"
+version = "0.1.0"
+description = "High-performance web scraper & crawler for Seri"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Shvet Saravade", email = "saravadeshvet@gmail.com"}
+]
+
+dependencies = [
+    "aiohttp >= 3.9.0",
+    "beautifulsoup4 >= 4.12.0",
+    "lxml >= 5.0.0",
+    "python-dotenv >= 1.0.0",
+    "seri-db",                     # workspace reference
+]
+
+[tool.uv.sources]
+seri-db = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seri_scraper"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

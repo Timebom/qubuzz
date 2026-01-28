@@ -1,0 +1,30 @@
+[project]
+name = "seri-search"
+version = "0.1.0"
+description = "Multi-engine search integration for Seri (DDG, Google, Wiki, YouTube, Wikidata)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Shvet Saravade", email = "saravadeshvet@gmail.com"}
+]
+
+dependencies = [
+    "requests >= 2.31.0",
+    "beautifulsoup4 >= 4.12.0",
+    "ddgs>=9.0.0",
+    "google-api-python-client >= 2.100.0",
+    "seri-scraper",                # workspace reference
+    "seri-db",                     # workspace reference
+]
+
+[tool.uv.sources]
+seri-scraper = { workspace = true }
+seri-db = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seri_search"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

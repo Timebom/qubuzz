@@ -1,0 +1,22 @@
+[project]
+name = "seri-db"
+version = "0.1.0"
+description = "Database layer for Seri search engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Shvet Saravade", email = "saravadeshvet@gmail.com"}
+]
+
+dependencies = [
+    "sqlalchemy >= 2.0.0",
+    "python-dotenv >= 1.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seri_db"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

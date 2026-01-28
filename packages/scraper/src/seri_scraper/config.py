@@ -17,14 +17,29 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
+
+#Global Constants
+_SMALL_WORD_COUNT = 2
+_MID_WORD_COUNT = 6
+_HIGH_WORD_COUNT = 8
+_ENTITY_COUNT_NUMBER = 3
+_QUERY_MINIMUM_LENGTH_LIMIT = 5
+_MAX_RESULT_LIMIT = 50
+_HTTP_400_BAD_REQUEST_ERROR = 400
+_HTTP_403_FORBIDDEN_ERROR = 403
+_HTTP_404_NOT_FOUND_ERROR = 404
+_HTTP_429_TOO_MANY_REQUEST_ERROR = 429
+_HTTP_500_INTERNAL_SERVER_ERROR = 500
+_HTTP_503_SERVICE_UNAVAILABLE_ERROR = 503
+_HTTP_504_GATEWAY_TIMEOUT_ERROR = 504
+
 
 logger = logging.getLogger(__name__)
 
 # Load .env from project root (two levels up from this file)
-env_path = Path(__file__).parents[1] / ".env"
+env_path = Path(__file__).parents[4] / ".env"
 if env_path.exists():
     load_dotenv(env_path)
 else:
@@ -50,27 +65,27 @@ class ScraperConfig:
     # Storage (make paths relative to project root by default)
     pages_db_path: str = os.getenv(
         "DATABASE_PATH",
-        str((Path(__file__).parent.parent / "seri_user_data.db").resolve()),
+        str((Path(__file__).parents[4] / "seri_user_data.db").resolve()),
     )
     output_dir: str = os.getenv(
         "OUTPUT_DIR",
-        str((Path(__file__).parent.parent / ".seri_cache" / "raw").resolve()),
+        str((Path(__file__).parents[4] / ".seri_cache" / "raw").resolve()),
     )
     cache_dir: str = os.getenv(
         "CACHE_DIR",
-        str((Path(__file__).parent.parent / ".seri_cache").resolve())
+        str((Path(__file__).parents[4] / ".seri_cache").resolve())
     )
 
     # Filters
-    allowed_domains: Optional[List[str]] = field(default_factory=list)
-    max_pages: Optional[int] = None
+    allowed_domains: list[str] | None = field(default_factory=list)
+    max_pages: int | None = None
 
     # Common
     cache_ttl_hours: int = int(os.getenv("CACHE_TTL_HOURS", "24"))
 
     # Proxies (optional, validated in scraper classes)
     proxy = ""
-    proxies: Optional[Dict[str, str]] = field(
+    proxies: dict[str, str] | None = field(
         default_factory=lambda: {
             k.lower(): v
             for k, v in {
@@ -82,12 +97,12 @@ class ScraperConfig:
     )
 
     # YouTube
-    youtube_api_key: Optional[str] = os.getenv("YOUTUBE_API_KEY")
+    youtube_api_key: str | None = os.getenv("YOUTUBE_API_KEY")
     youtube_max_results: int = 10
 
     # Google API
-    google_api_key: Optional[str] = os.getenv("GOOGLE_API_KEY")
-    google_cx: Optional[str] = os.getenv("GOOGLE_CX")
+    google_api_key: str | None = os.getenv("GOOGLE_API_KEY")
+    google_cx: str | None = os.getenv("GOOGLE_CX")
 
     # Google Scraper
     google_delay_min: float = float(os.getenv("GOOGLE_DELAY_MIN", "1.0"))
@@ -110,7 +125,7 @@ class ScraperConfig:
     wikidata_include_properties: bool = (
         os.getenv("WIKIDATA_INCLUDE_PROPERTIES", "false").lower() == "true"
     )
-    wikidata_default_properties: List[str] = field(
+    wikidata_default_properties: list[str] = field(
         default_factory=lambda: os.getenv(
             "WIKIDATA_DEFAULT_PROPERTIES", "P50,P577,P136"
         ).split(",")

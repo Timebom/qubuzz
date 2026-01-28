@@ -24,29 +24,34 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any
 from urllib.parse import quote
 
 import requests
-
-from db import SQLiteManager
-from scraper.config import ScraperConfig
-from scraper.core import WebScraper
-from scraper.error import (
+from seri_db import SQLiteManager
+from seri_scraper.config import (
+    _HTTP_404_NOT_FOUND_ERROR,
+    _HTTP_429_TOO_MANY_REQUEST_ERROR,
+    _HTTP_500_INTERNAL_SERVER_ERROR,
+    _MAX_RESULT_LIMIT,
+    ScraperConfig,
+)
+from seri_scraper.core import WebScraper
+from seri_scraper.error import (
     APIQuotaExceeded,
     DatabaseError,
     NetworkError,
     ParsingError,
     ScraperException,
 )
-from scraper.robots import can_fetch
+from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
 WIKIDATA_SPARQL = "https://query.wikidata.org/sparql"
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 
-class WikidataScraper:
+class WikidataSearch:
     """
     High-performance Wikidata client using SPARQL + wbgetentities/wbgetclaims.
     Fully cached, rate-limit aware, and category-boosted.
@@ -70,7 +75,7 @@ class WikidataScraper:
     wd:Q11173   # chemical compound
     """
 
-    CATEGORY_QIDS: Dict[str, str] = {
+    CATEGORY_QIDS: dict[str, str] = {
         # Core entertainment
         "books":                "Q571",          # book
         "novel":                "Q8261",         # novel (more specific than book)
@@ -135,7 +140,7 @@ class WikidataScraper:
     }
 
     # MASSIVELY EXPANDED PROPERTY_MAP
-    PROPERTY_MAP: Dict[str, str] = {
+    PROPERTY_MAP: dict[str, str] = {
         # Core identifiers
         "P31":   "instance_of",
         "P279":  "subclass_of",
@@ -239,7 +244,7 @@ class WikidataScraper:
         "P8672": "X",
     }
 
-    def __init__(self, config: Optional[ScraperConfig] = None) -> None:
+    def __init__(self, config: ScraperConfig | None = None) -> None:
         """Initialize Wikidata API client."""
         self.config = config or ScraperConfig()
         self.session = requests.Session()
@@ -252,9 +257,8 @@ class WikidataScraper:
         try:
             self.db = SQLiteManager()
         except Exception as e:
-            raise DatabaseError(f"Failed to initialize database: {e}")
+            raise DatabaseError(f"Failed to initialize database: {e}") from e
         self._check_robots()
-
 
     def _check_robots(self) -> None:
         """Check robots.txt compliance"""
@@ -313,7 +317,7 @@ class WikidataScraper:
             logger.debug(f"Cache check error: {e}")
             return False
 
-    def _cache_get(self, query: str, **kwargs) -> Optional[Dict[str, Any]]:
+    def _cache_get(self, query: str, **kwargs) -> dict[str, Any] | None:
         """
         Get cached data for query.
 
@@ -333,7 +337,7 @@ class WikidataScraper:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: Dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
         """
         Save data to cache.
 
@@ -370,7 +374,7 @@ class WikidataScraper:
         return sanitized
 
     # SPARQL SEARCH
-    def _sparql_search(self, query: str, category: str, limit: int) -> List[Dict[str, Any]]:
+    def _sparql_search(self, query: str, category: str, limit: int) -> list[dict[str, Any]]:
         """Execute SPARQL search with injection protection"""
         # Sanitize query to prevent SPARQL injection
         safe_query = self._sanitize_sparql_string(query.lower())
@@ -421,13 +425,13 @@ class WikidataScraper:
             )
             resp.raise_for_status()
             data = resp.json()
-        except requests.Timeout:
+        except requests.Timeout as e:
             logger.error("Wikidata SPARQL query timeout")
-            raise NetworkError("Wikidata SPARQL query timeout")
+            raise NetworkError("Wikidata SPARQL query timeout") from e
         except requests.HTTPError as e:
-            if e.response.status_code == 429:
+            if e.response.status_code == _HTTP_429_TOO_MANY_REQUEST_ERROR:
                 raise APIQuotaExceeded("Wikidata rate limit exceeded") from e
-            elif e.response.status_code == 500:
+            elif e.response.status_code == _HTTP_500_INTERNAL_SERVER_ERROR:
                 logger.error("Wikidata SPARQL server error (possibly invalid query)")
                 raise ScraperException("Wikidata SPARQL server error") from e
             raise
@@ -472,7 +476,7 @@ class WikidataScraper:
         query: str,
         category: str = "other",
         limit: int = 10,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """
         Category-aware Wikidata search via SPARQL.
 
@@ -496,7 +500,7 @@ class WikidataScraper:
         """
         if not query or not query.strip():
             raise ValueError("query must be a non-empty string")
-        if not 1 <= limit <= 50:
+        if not 1 <= limit <= _MAX_RESULT_LIMIT:
             raise ValueError("limit must be 1-50")
 
         category = category.lower()
@@ -530,7 +534,7 @@ class WikidataScraper:
             # Re-raise quota errors as-is
             raise
         except requests.HTTPError as e:
-            if e.response and e.response.status_code == 429:
+            if e.response and e.response.status_code == _HTTP_429_TOO_MANY_REQUEST_ERROR:
                 raise APIQuotaExceeded("Wikidata rate limit exceeded") from e
             raise ScraperException(f"Wikidata SPARQL error: {e}") from e
         except ScraperException:
@@ -541,7 +545,7 @@ class WikidataScraper:
             raise ScraperException(f"Wikidata search failed: {e}") from e
 
     # STRUCTURED DATA
-    def get_entity(self, qid: str) -> Optional[Dict[str, Any]]:
+    def get_entity(self, qid: str) -> dict[str, Any] | None:
         """
         Fetch full entity via wbgetentities (used for infobox + properties).
 
@@ -597,11 +601,11 @@ class WikidataScraper:
             self._cache_save(qid, {"entity": entity}, **cache_params)
             return entity
 
-        except requests.Timeout:
+        except requests.Timeout as e:
             logger.error(f"Timeout fetching entity {qid}")
-            raise NetworkError(f"Timeout fetching entity {qid}")
+            raise NetworkError(f"Timeout fetching entity {qid}") from e
         except requests.HTTPError as e:
-            if e.response and e.response.status_code == 404:
+            if e.response and e.response.status_code == _HTTP_404_NOT_FOUND_ERROR:
                 return None
             logger.error(f"HTTP error fetching entity {qid}: {e}")
             raise NetworkError(f"HTTP error fetching entity {qid}: {e}") from e
@@ -612,7 +616,7 @@ class WikidataScraper:
             logger.error(f"Failed to fetch entity {qid}: {e}")
             raise ScraperException(f"Failed to fetch entity {qid}: {e}") from e
 
-    def _extract_value(self, claim_list: List[Dict]) -> List[Any]:
+    def _extract_value(self, claim_list: list[dict]) -> list[Any]:
         """Extract values from Wikidata claims, handling different data types"""
         if not claim_list:
             return []
@@ -654,7 +658,7 @@ class WikidataScraper:
 
         return values
 
-    def get_infobox(self, qid: str) -> Optional[Dict[str, Any]]:
+    def get_infobox(self, qid: str) -> dict[str, Any] | None:
         """
         Return clean infobox dict (title, description, image, mapped fields).
 
@@ -681,7 +685,7 @@ class WikidataScraper:
         label = entity.get("labels", {}).get("en", {}).get("value", "")
         desc = entity.get("descriptions", {}).get("en", {}).get("value", "")
 
-        infobox: Dict[str, Any] = {
+        infobox: dict[str, Any] = {
             "qid": qid,
             "title": label,
             "description": desc,
@@ -714,7 +718,7 @@ class WikidataScraper:
         self._cache_save(qid, {"infobox": infobox}, **cache_params)
         return infobox
 
-    def enrich_results(self, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def enrich_results(self, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
         Add infobox data to a list of search results (in-place).
 
@@ -738,9 +742,9 @@ class WikidataScraper:
         query: str,
         category: str = "other",
         limit: int = 10,
-        scraper: Optional[WebScraper] = None,
+        scraper: WebScraper | None = None,
         max_crawl: int = 5,
-    ) -> List[str]:
+    ) -> list[str]:
         """
         Search Wikidata → return best Wikipedia URLs → feed to WebScraper.
         Mirrors WikipediaScraper.search_and_crawl().
