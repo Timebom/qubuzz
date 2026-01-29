@@ -18,3 +18,5 @@ uv.lock
 # Environment
 .env
 
+# Secret Key
+seri-478017-fe71ec974c7f.json

@@ -27,7 +27,7 @@ from seri_scraper.core import WebScraper
 from seri_scraper.error import APIQuotaExceeded, ScraperException
 
 from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
-from .Google import GoogleSearch, GoogleSearchOperators
+from .google import GoogleSearch, GoogleSearchOperators
 from .wikidata import WikidataSearch
 from .wikipedia import WikipediaSearch
 from .youtube import YouTubeSearch

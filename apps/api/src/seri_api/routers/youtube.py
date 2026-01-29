@@ -1,7 +1,7 @@
 """YouTube search and video information endpoints."""
 
 from fastapi import APIRouter, HTTPException, Query
-from seri_search import YouTubeSearch
+from seri_search.youtube import YouTubeSearch
 
 from ..utils.rate_limit import RateLimiter
 

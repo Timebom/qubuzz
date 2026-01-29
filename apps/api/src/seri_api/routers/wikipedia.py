@@ -1,7 +1,7 @@
 """Wikipedia-specific endpoints with enhanced functionality."""
 
 from fastapi import APIRouter, HTTPException, Query
-from seri_search import WikipediaSearch
+from seri_search.wikipedia import WikipediaSearch
 
 from ..utils.rate_limit import RateLimiter
 

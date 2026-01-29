@@ -5,8 +5,8 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
+from seri_search.smart_search import SmartSearch
 
-from ....packages.search.src.smart_search import SmartSearch
 from ..utils.rate_limit import RateLimiter
 from ..utils.response import format_search_results
 

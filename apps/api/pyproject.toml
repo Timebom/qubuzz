@@ -14,12 +14,17 @@ dependencies = [
     "uvicorn >= 0.37.0",
     "pydantic >= 2.12.0",
     "pydantic-settings >= 2.11.0",
+    "seri_db",
+    "seri_search"
 ]
+
+[tool.uv.sources]
+seri-db = { workspace = true }
+seri-search = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = [
-    "src/seri_db",
-    "src/seri_search"
+    "src/seri_api"
 ]
 
 [build-system]

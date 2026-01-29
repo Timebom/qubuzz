@@ -1,0 +1,30 @@
+[project]
+name = "seri"
+version = "0.1.0"
+description = "CLI application for Seri search engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Shvet Saravade", email = "saravadeshvet@gmail.com"}
+]
+
+dependencies = [
+    "seri_db",
+    "seri_search",
+    "seri_scraper"
+]
+
+[tool.uv.sources]
+seri-db = { workspace = true }
+seri-search = { workspace = true }
+seri-scraper = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "src/seri"
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

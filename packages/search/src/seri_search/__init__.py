@@ -16,14 +16,14 @@
 Search Layer for Seri:
     - config.py -> settings for search engines
     - duckduckgo.py -> ddgs wrapper for seri
-    - Google.py -> google search engine api wrapper for seri
+    - google.py -> google search engine api wrapper for seri
     - wikidata.py -> wikidata api wrapper and sparql for seri
     - wikipedia.py -> wikipedia api wrapper for seri
     - youtube.py -> youtube search api wrapper for seri
 """
 
 from .duckduckgo import DuckDuckGoSearch
-from .Google import GoogleSearch
+from .google import GoogleSearch
 from .smart_search import SmartSearch
 from .wikidata import WikidataSearch
 from .wikipedia import WikipediaSearch
