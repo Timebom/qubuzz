@@ -672,34 +672,38 @@ Examples:
                 searcher = SmartSearch(config=config)
 
                 # Execute search with user options
-                smart_results = searcher.search(
+                smart_results = searcher.smart_search(
                     query=args.query,
                     auto_detect=args.auto_detect,
                     max_results=args.max_results,
-                    include_pdfs=args.include_pdfs,
                     include_wiki=args.include_wiki,
-                    include_youtube=args.include_youtube,
+                    include_videos=args.include_youtube,
                     deep_crawl=args.deep_crawl,
                 )
 
                 progress.update(task, completed=True)
 
             # Convert SmartSearch results to CLI SearchResult format
-            for sr in smart_results:
-                results.append(SearchResult(
-                    title=sr.title,
-                    url=sr.url,
-                    snippet=sr.snippet,
-                    source=sr.source,
-                    result_type=ResultType.WEB_SEARCH if sr.result_type == "web" else (
-                        ResultType.YOUTUBE if sr.result_type == "video" else
-                        ResultType.WIKI if sr.result_type == "wiki" else
-                        ResultType.WEB_SEARCH
-                    ),
-                    trust_score=sr.trust_score,
-                    metadata={"domain": sr.domain, "published_at": sr.published_at},
-                    timestamp=datetime.now()
-                ))
+            for category, category_results in smart_results.items():
+                for sr in category_results:
+                    # Determine result type based on category
+                    if category == "videos":
+                        result_type = ResultType.YOUTUBE
+                    elif category == "wiki":
+                        result_type = ResultType.WIKI
+                    else:  # "web", "images", "academic"
+                        result_type = ResultType.WEB_SEARCH
+
+                    results.append(SearchResult(
+                        title=sr.title,
+                        url=sr.url,
+                        snippet=sr.snippet,
+                        source=sr.source,
+                        result_type=result_type,
+                        trust_score=sr.trust_score,
+                        metadata={"domain": sr.domain, "published_at": sr.published_at},
+                        timestamp=datetime.now()
+                    ))
 
             elapsed_time = (datetime.now() - start_time).total_seconds()
 

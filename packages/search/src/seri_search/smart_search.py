@@ -15,7 +15,7 @@
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from seri_scraper.core import WebScraper
@@ -155,6 +155,7 @@ class SmartSearch:
         news_kw = {"news", "breaking", "latest", "update"}
         tech_kw = {"code", "programming", "api", "documentation", "tutorial", "github"}
         video_kw = {"video", "youtube", "watch", "tutorial"}
+        image_kw = {"image", "images", "photo", "photos", "picture", "pictures"}
 
         if any(kw in q_lower for kw in academic_kw):
             intent.primary_type, intent.confidence = "academic", 0.8
@@ -166,11 +167,14 @@ class SmartSearch:
             intent.primary_type, intent.confidence = "tech", 0.75
         elif any(kw in q_lower for kw in video_kw):
             intent.primary_type, intent.confidence = "video", 0.8
+        elif any(kw in q_lower for kw in image_kw):
+            intent.primary_type, intent.confidence = "image", 0.8
 
         # Resource requirements
         intent.max_results = 30 if intent.complexity == "complex" else 15 if intent.complexity == "moderate" else 10
         intent.needs_wiki = intent.primary_type in ("person", "general") or intent.question_type in ("who", "what")
         intent.needs_video = intent.primary_type == "video" or "video" in q_lower
+        intent.needs_images = intent.primary_type == "image" or any(kw in q_lower for kw in image_kw)
         intent.needs_crawl = intent.complexity == "complex"
         intent.crawl_depth = 2 if intent.complexity == "complex" else 1 if intent.complexity == "moderate" else 0
 
@@ -230,84 +234,295 @@ class SmartSearch:
 
         return sorted(self._results_buffer, key=sort_key, reverse=("date" in rank_by))
 
-    def search(self, query: str, auto_detect: bool = True, max_results: int = 20, include_pdfs: bool | None = None,
-               include_wiki: bool | None = None, include_youtube: bool | None = None, deep_crawl: bool = False) -> list[SearchResult]:
+    # ============================================================================
+    # NEW: Helper Methods - web_search(), image_search(), video_search()
+    # ============================================================================
 
+    def web_search(
+        self,
+        query: str,
+        max_results: int = 20,
+        engine: Literal["google", "ddg", "auto"] = "auto",
+        include_wiki: bool = True,
+    ) -> list[SearchResult]:
+        """
+        Pure web search using a single engine (Google OR DuckDuckGo).
+
+        Args:
+            query: Search query
+            max_results: Maximum number of results to return
+            engine: Search engine to use - "google", "ddg", or "auto" (selects based on availability)
+            include_wiki: Whether to include Wikipedia results
+
+        Returns:
+            List of SearchResult objects
+        """
         if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
             raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
 
         self._seen_urls.clear()
         self._results_buffer.clear()
 
-        # Auto-detect intent
+        # Wikipedia search if requested
+        if include_wiki:
+            try:
+                wiki_results = self.wiki.search(query, limit=3)
+                self._results_buffer.extend(self._collect_from_engine_sync("wikipedia", wiki_results, "wiki"))
+            except Exception as e:
+                logger.warning(f"Wikipedia search failed: {e}")
+
+        # Determine which engine to use
+        selected_engine = engine
+        if engine == "auto":
+            # Try Google first, fallback to DuckDuckGo if unavailable
+            selected_engine = "google" if self.google else "ddg"
+
+        # Perform search with selected engine
+        if selected_engine == "google":
+            try:
+                google_results = self.google.search(query, limit=max_results)
+                self._results_buffer.extend(self._collect_from_engine_sync("google", google_results, "web"))
+                logger.info(f"Web search using Google: {len(self._results_buffer)} results")
+            except APIQuotaExceeded:
+                logger.warning("Google API quota exceeded, falling back to DuckDuckGo")
+                selected_engine = "ddg"
+            except Exception as e:
+                logger.error(f"Google search failed: {e}, falling back to DuckDuckGo")
+                selected_engine = "ddg"
+
+        if selected_engine == "ddg":
+            try:
+                ddg_results = self.ddg.search(query, limit=max_results)
+                self._results_buffer.extend(self._collect_from_engine_sync("ddg", ddg_results, "web"))
+                logger.info(f"Web search using DuckDuckGo: {len(self._results_buffer)} results")
+            except Exception as e:
+                logger.error(f"DuckDuckGo search failed: {e}")
+
+        # Rank and return
+        ranked = self._rank_results(["trust_score", "date"])
+        return ranked[:max_results]
+
+    def image_search(
+        self,
+        query: str,
+        max_results: int = 20,
+    ) -> list[SearchResult]:
+        """
+        Image-specific search using DuckDuckGo image search.
+
+        Args:
+            query: Search query
+            max_results: Maximum number of images to return
+
+        Returns:
+            List of SearchResult objects with result_type="image"
+        """
+        if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
+            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+
+        self._seen_urls.clear()
+        self._results_buffer.clear()
+
+        try:
+            img_results = self.ddg.search_images(query, limit=max_results)
+            for img in img_results:
+                url = img.get("url", "")
+                if not url or url in self._seen_urls:
+                    continue
+                self._seen_urls.add(url)
+
+                try:
+                    domain = urlparse(url).netloc.lower()
+                    self._results_buffer.append(SearchResult(
+                        title=img.get("title", "")[:200],
+                        url=url,
+                        snippet=img.get("source", "")[:500],
+                        domain=domain,
+                        source="ddg_images",
+                        trust_score=calculate_trust_score(domain, "image"),
+                        result_type="image",
+                    ))
+                except Exception as e:
+                    logger.debug(f"Failed to parse image result: {e}")
+
+            logger.info(f"Image search: {len(self._results_buffer)} results")
+        except Exception as e:
+            logger.error(f"Image search failed: {e}")
+
+        return self._results_buffer[:max_results]
+
+    def video_search(
+        self,
+        query: str,
+        max_results: int = 20,
+    ) -> list[SearchResult]:
+        """
+        Video-specific search using YouTube API.
+
+        Args:
+            query: Search query
+            max_results: Maximum number of videos to return
+
+        Returns:
+            List of SearchResult objects with result_type="video"
+        """
+        if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
+            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+
+        self._seen_urls.clear()
+        self._results_buffer.clear()
+
+        if not self.youtube:
+            logger.warning("YouTube API key not configured, video search unavailable")
+            return []
+
+        if self._youtube_quota_exhausted:
+            logger.warning("YouTube quota exhausted for this session")
+            return []
+
+        try:
+            yt_results = self.youtube.search(query, max_results=max_results)
+            self._results_buffer.extend(self._collect_from_engine_sync("youtube", yt_results["items"], "video"))
+            logger.info(f"Video search: {len(self._results_buffer)} results")
+        except APIQuotaExceeded:
+            self._youtube_quota_exhausted = True
+            logger.warning("YouTube quota exhausted")
+        except Exception as e:
+            logger.error(f"YouTube search failed: {e}")
+
+        return self._results_buffer[:max_results]
+
+    # ============================================================================
+    # NEW: Main Smart Search Method
+    # ============================================================================
+
+    def smart_search(
+        self,
+        query: str,
+        max_results: int = 20,
+        auto_detect: bool = True,
+        include_web: bool = True,
+        include_images: bool | None = None,
+        include_videos: bool | None = None,
+        include_wiki: bool | None = None,
+        deep_crawl: bool = False,
+    ) -> dict[str, list[SearchResult]]:
+        """
+        Comprehensive intelligent search across all modalities.
+        Automatically detects query intent and searches across web, images, videos, and Wikipedia.
+
+        Args:
+            query: Search query
+            max_results: Target number of results per category
+            auto_detect: Whether to automatically detect query intent
+            include_web: Whether to include web search results
+            include_images: Whether to include image search (None = auto-detect)
+            include_videos: Whether to include video search (None = auto-detect)
+            include_wiki: Whether to include Wikipedia (None = auto-detect)
+            deep_crawl: Whether to perform deep crawling on top results
+
+        Returns:
+            Dictionary with keys: "web", "images", "videos", "wiki", "academic"
+            Each containing a list of SearchResult objects
+        """
+        if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
+            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+
+        # Analyze query intent
         intent = self._analyze_query_advanced(query) if auto_detect else QueryIntent(max_results=max_results)
+        logger.info(f"Smart search query analysis: {intent}")
 
         # Override with explicit flags
-        if include_pdfs is not None:
-            intent.needs_crawl = include_pdfs
+        if include_images is not None:
+            intent.needs_images = include_images
+        if include_videos is not None:
+            intent.needs_video = include_videos
         if include_wiki is not None:
             intent.needs_wiki = include_wiki
-        if include_youtube is not None:
-            intent.needs_video = include_youtube
         if deep_crawl:
             intent.needs_crawl = True
             intent.crawl_depth = 2
 
-        logger.info(f"Query analysis: {intent}")
+        results = {
+            "web": [],
+            "images": [],
+            "videos": [],
+            "wiki": [],
+            "academic": [],
+        }
 
-        # Wikipedia search
+        # 1. Web Search (using helper method)
+        if include_web:
+            try:
+                engine = intent.optimal_engines[0] if intent.optimal_engines else "auto"
+                web_results = self.web_search(
+                    query=query,
+                    max_results=max_results,
+                    engine=engine,
+                    include_wiki=False,  # Handle wiki separately
+                )
+
+                # Categorize results
+                for r in web_results:
+                    if r.result_type == "paper":
+                        results["academic"].append(r)
+                    elif r.result_type == "wiki":
+                        results["wiki"].append(r)
+                    else:
+                        results["web"].append(r)
+
+            except Exception as e:
+                logger.error(f"Web search failed in smart_search: {e}")
+
+        # 2. Wikipedia Search (if needed and not already included)
         if intent.needs_wiki:
             try:
                 wiki_results = self.wiki.search(query, limit=3)
-                collected = self._collect_from_engine_sync("wikipedia", wiki_results, "wiki")
-                self._results_buffer.extend(collected)
+                wiki_collected = self._collect_from_engine_sync("wikipedia", wiki_results, "wiki")
+                results["wiki"].extend(wiki_collected)
             except Exception as e:
-                logger.warning(f"Wikipedia search failed: {e}")
+                logger.warning(f"Wikipedia search failed in smart_search: {e}")
 
-        # Google search
-        if "google" in intent.optimal_engines:
+        # 3. Image Search (using helper method)
+        if intent.needs_images:
             try:
-                google_results = self.google.search(query, limit=intent.max_results)
-                collected = self._collect_from_engine_sync("google", google_results, "web")
-                self._results_buffer.extend(collected)
-            except APIQuotaExceeded:
-                logger.warning("Google API quota exceeded, skipping")
+                image_results = self.image_search(query=query, max_results=max_results)
+                results["images"].extend(image_results)
             except Exception as e:
-                logger.error(f"Google search failed: {e}")
+                logger.error(f"Image search failed in smart_search: {e}")
 
-        # DuckDuckGo search
-        if "ddg" in intent.optimal_engines:
+        # 4. Video Search (using helper method)
+        if intent.needs_video:
             try:
-                ddg_results = self.ddg.search(query, limit=intent.max_results)
-                collected = self._collect_from_engine_sync("ddg", ddg_results, "web")
-                self._results_buffer.extend(collected)
+                video_results = self.video_search(query=query, max_results=min(10, max_results))
+                results["videos"].extend(video_results)
             except Exception as e:
-                logger.error(f"DuckDuckGo search failed: {e}")
+                logger.error(f"Video search failed in smart_search: {e}")
 
-        # YouTube search
-        if intent.needs_video and self.youtube and not self._youtube_quota_exhausted:
-            try:
-                yt_results = self.youtube.search(query, limit=min(5, intent.max_results // 4))
-                collected = self._collect_from_engine_sync("youtube", yt_results, "video")
-                self._results_buffer.extend(collected)
-            except APIQuotaExceeded:
-                self._youtube_quota_exhausted = True
-                logger.warning("YouTube quota exhausted")
-            except Exception as e:
-                logger.warning(f"YouTube search failed: {e}")
+        # 5. Deep crawl if needed
+        if intent.needs_crawl and results["web"]:
+            top_results = results["web"][:min(5, len(results["web"]))]
+            self._deep_crawl_top_results_sync(top_results)
 
-        # Rank and return
-        ranked = self._rank_results(intent.rank_by)
-        final_results = ranked[:max_results]
+        # Final trimming to ensure balanced results
+        results["web"] = results["web"][:max_results]
+        results["images"] = results["images"][:max_results]
+        results["videos"] = results["videos"][:min(10, max_results)]
+        results["wiki"] = results["wiki"][:3]
+        results["academic"] = results["academic"][:max_results]
 
-        # Deep crawl if needed
-        if intent.needs_crawl and final_results:
-            self._deep_crawl_top_results_sync(final_results[:min(5, len(final_results))])
+        logger.info(
+            f"Smart search complete: {len(results['web'])} web, {len(results['images'])} images, "
+            f"{len(results['videos'])} videos, {len(results['wiki'])} wiki, {len(results['academic'])} academic"
+        )
+        return results
 
-        logger.info(f"Returning {len(final_results)} results for query: '{query}'")
-        return final_results
+    # ============================================================================
+    # Legacy/Specialized Search Methods
+    # ============================================================================
 
     def search_academic(self, query: str, max_results: int = 20, year_min: int | None = None) -> list[SearchResult]:
+        """Academic paper search focused on scholarly sources."""
         self._seen_urls.clear()
         self._results_buffer.clear()
 
@@ -319,14 +534,14 @@ class SmartSearch:
                 if year_min:
                     ops = ops.after(f"{year_min}-01-01")
                 results = self.google.search_with_operators("", operators=ops, limit=10)
-                collected = self._collect_from_engine_sync(f"academic_{site}", results, "paper")
-                self._results_buffer.extend(collected)
+                self._results_buffer.extend(self._collect_from_engine_sync(f"academic_{site}", results, "paper"))
             except Exception as e:
                 logger.debug(f"Academic search on {site} failed: {e}")
 
         return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.published_at or ""), reverse=True)[:max_results]
 
     def search_news(self, query: str, max_results: int = 20, recent_days: int = 7) -> list[SearchResult]:
+        """News-focused search with recency filter."""
         self._seen_urls.clear()
         self._results_buffer.clear()
 
@@ -348,6 +563,7 @@ class SmartSearch:
         return sorted(self._results_buffer, key=lambda r: (r.published_at or "", -r.trust_score), reverse=True)[:max_results]
 
     def search_tech(self, query: str, max_results: int = 20, include_github: bool = True) -> list[SearchResult]:
+        """Tech/developer-focused search prioritizing documentation and code repositories."""
         self._seen_urls.clear()
         self._results_buffer.clear()
 
@@ -372,7 +588,12 @@ class SmartSearch:
 
         return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.title.lower()))[:max_results]
 
+    # ============================================================================
+    # Utility Methods
+    # ============================================================================
+
     def _deep_crawl_top_results_sync(self, results: list[SearchResult]):
+        """Fetch full text for top results."""
         for r in results:
             if r.result_type in ("web", "pdf", "wiki"):
                 try:
@@ -382,6 +603,7 @@ class SmartSearch:
                     logger.debug(f"Failed to crawl {r.url}: {e}")
 
     def get_full_texts(self, results: list[SearchResult]) -> dict[str, str]:
+        """Return {url: plain_text} for already-crawled pages."""
         texts = {}
         for r in results:
             try:
@@ -393,6 +615,7 @@ class SmartSearch:
         return texts
 
     def build_rag_context(self, results: list[SearchResult], max_chars: int = 80_000) -> str:
+        """Build citation-rich context for LLM."""
         context = []
         full_texts = self.get_full_texts(results)
 
@@ -406,36 +629,3 @@ class SmartSearch:
 
         final = "\n".join(context)
         return final if len(final) <= max_chars else final[:max_chars] + "\n\n... (truncated for length)"
-
-    def search_multimodal(self, query: str, max_results: int = 20) -> dict[str, list[SearchResult]]:
-        results = {"web": [], "pdf": [], "video": [], "wiki": [], "images": [], "paper": []}
-
-        try:
-            search_results = self.search(query, auto_detect=True, max_results=max_results * 2,
-                                        include_pdfs=None, include_wiki=None, include_youtube=None, deep_crawl=False)
-
-            for r in search_results:
-                results.get(r.result_type, results["web"]).append(r)
-        except Exception as e:
-            logger.error(f"Multimodal text search failed: {e}")
-
-        try:
-            img_results = self.ddg.search_images(query, limit=max_results)
-            for img in img_results:
-                try:
-                    domain = urlparse(img.get("url", "")).netloc.lower()
-                    results["images"].append(SearchResult(
-                        title=img.get("title", ""), url=img.get("url", ""), snippet=img.get("source", "")[:500],
-                        domain=domain, source="ddg_images", trust_score=calculate_trust_score(domain, "web"),
-                        result_type="image"))
-                except Exception as e:
-                    logger.debug(f"Failed to parse image result: {e}")
-        except Exception as e:
-            logger.warning(f"Image search failed: {e}")
-
-        for key in results:
-            limit = 3 if key == "wiki" else 5 if key == "video" else max_results
-            results[key] = results[key][:limit]
-
-        logger.info(f"Multimodal search: {len(results['web'])} web, {len(results['video'])} video, {len(results['images'])} images")
-        return results

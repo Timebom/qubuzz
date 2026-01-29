@@ -36,7 +36,7 @@ from ddgs import DDGS
 from seri_db import SQLiteManager
 from seri_scraper.core import WebScraper
 from seri_scraper.robots import can_fetch
-from seri_utils.config import _MAX_RESULT_LIMIT, ScraperConfig
+from seri_utils.config import _MAX_RESULT_LIMIT, SettingsConfig
 from seri_utils.error import DatabaseError, ScraperException
 
 logger = logging.getLogger(__name__)
@@ -169,9 +169,9 @@ class _DuckDuckGoBase:
 
     def __init__(
         self,
-        config: ScraperConfig | None = None
+        config: SettingsConfig | None = None
     ):
-        self.config = config or ScraperConfig()
+        self.config = config or SettingsConfig()
         try:
             self.db = SQLiteManager()
         except Exception as e:
@@ -268,7 +268,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
     High-quality, fast path using ddgs with rich results.
     """
 
-    def __init__(self, config: ScraperConfig | None = None):
+    def __init__(self, config: SettingsConfig | None = None):
         super().__init__(config)
         try:
             # Initialize ddgs with proper parameters for v9.x
@@ -792,8 +792,8 @@ class DuckDuckGoSearch:
     Matches GoogleScraper interface exactly.
     """
 
-    def __init__(self, config: ScraperConfig | None = None):
-        self.config = config or ScraperConfig()
+    def __init__(self, config: SettingsConfig | None = None):
+        self.config = config or SettingsConfig()
         self.api = DuckDuckGoAPI(self.config)
         self.fallback = DuckDuckGoScraperFallback(self.config)
         logger.info("DuckDuckGoSearch: Using ddgs backend (fast + privacy-friendly)")

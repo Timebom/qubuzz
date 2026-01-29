@@ -23,7 +23,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import quote
 
 import requests
@@ -203,6 +203,91 @@ class WikipediaSearch:
             return prefix
         return query
 
+    def _get_page_key(self, title: Optional[str], pageid: Optional[int]) -> str:
+        """
+        Generate a cache query key from title or pageid.
+
+        Args:
+            title: Page title
+            pageid: Page ID
+
+        Returns:
+            str: 'title:Title' or 'pageid:12345'
+
+        Raises:
+            ValueError: If neither title nor pageid is provided
+        """
+        if title:
+            return f"title:{title}"
+        elif pageid is not None:
+            return f"pageid:{pageid}"
+        raise ValueError("Either title or pageid must be provided")
+
+    def _make_api_request(self, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        Make a request to the Wikipedia API and handle common errors.
+
+        Args:
+            params: API parameters
+
+        Returns:
+            dict: JSON response data
+
+        Raises:
+            APIQuotaExceeded: If rate limited
+            ScraperException: For API errors
+            NetworkError: For HTTP errors
+            ParsingError: For JSON errors
+        """
+        resp: requests.Response | None = None
+        try:
+            resp = self.session.get(WIKIPEDIA_API, params=params, timeout=10)
+            resp.raise_for_status()
+            data = resp.json()
+
+            if "error" in data:
+                error_info = data["error"]
+                error_code = error_info.get("code", "unknown")
+                error_msg = error_info.get("info", "Unknown error")
+
+                if error_code in ("maxlag", "ratelimited"):
+                    raise APIQuotaExceeded(f"Wikipedia API rate limited: {error_msg}")
+                else:
+                    raise ScraperException(f"Wikipedia API error ({error_code}): {error_msg}")
+
+            return data
+
+        except APIQuotaExceeded:
+            raise
+
+        except requests.exceptions.HTTPError as e:
+            status = resp.status_code if resp is not None else None
+            if status == _HTTP_429_TOO_MANY_REQUEST_ERROR:
+                logger.error(f"Wikipedia API rate limit exceeded: {e}")
+                raise APIQuotaExceeded("Wikipedia API rate limit exceeded") from e
+            elif status in (_HTTP_503_SERVICE_UNAVAILABLE_ERROR, _HTTP_504_GATEWAY_TIMEOUT_ERROR):
+                logger.error(f"Wikipedia API temporarily unavailable ({status}): {e}")
+                raise ScraperException(f"Wikipedia API temporarily unavailable ({status})") from e
+            else:
+                logger.error(f"Wikipedia API HTTP error ({status}): {e}")
+                raise NetworkError(f"Wikipedia API HTTP error ({status})") from e
+
+        except requests.exceptions.Timeout as e:
+            logger.error(f"Wikipedia API request timeout: {e}")
+            raise NetworkError(f"Wikipedia API request timeout: {e}") from e
+
+        except requests.exceptions.RequestException as e:
+            logger.error(f"Wikipedia API request failed: {e}")
+            raise ScraperException(f"Wikipedia API request failed: {e}") from e
+
+        except json.JSONDecodeError as e:
+            logger.error(f"Wikipedia API returned invalid JSON: {e}")
+            raise ParsingError(f"Wikipedia API returned invalid JSON: {e}") from e
+
+        except Exception as e:
+            logger.error(f"Wikipedia API error: {e}")
+            raise ScraperException(f"Wikipedia API error: {e}") from e
+
     def search(
         self,
         query: str,
@@ -359,6 +444,238 @@ class WikipediaSearch:
         except Exception as e:
             logger.error(f"Wikipedia parsing error: {e}")
             raise ScraperException(f"Wikipedia parsing error: {e}") from e
+
+    def get_summary(
+        self,
+        title: Optional[str] = None,
+        pageid: Optional[int] = None,
+        sentences: int = 5,
+    ) -> str:
+        """
+        Get a plain text summary (introduction) of a Wikipedia article.
+
+        Args:
+            title: Page title (e.g., "Python (programming language)")
+            pageid: Page ID (e.g., 23862)
+            sentences: Number of sentences in the summary (1-10, default 5)
+
+        Returns:
+            str: Plain text summary
+
+        Raises:
+            ValueError: If neither title nor pageid provided, or invalid sentences
+            ScraperException: If API request or parsing fails
+            APIQuotaExceeded: If rate limited
+
+        Example:
+            >>> wiki = WikipediaSearch()
+            >>> summary = wiki.get_summary(title="Python (programming language)")
+            >>> print(summary)
+        """
+        if sentences < 1 or sentences > 10:
+            raise ValueError("sentences must be between 1 and 10")
+
+        query_key = self._get_page_key(title, pageid)
+
+        cache_params = {
+            "kind": "summary",
+            "sentences": sentences,
+        }
+
+        if self._is_cache_valid(query_key, **cache_params):
+            cached = self._cache_get(query_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] Wikipedia summary: '{query_key}'")
+                return cached.get("summary", "")
+
+        params = {
+            "action": "query",
+            "prop": "extracts",
+            "exintro": True,
+            "explaintext": True,
+            "exsentences": sentences,
+            "format": "json",
+        }
+
+        if title:
+            params["titles"] = title
+        else:
+            params["pageids"] = pageid
+
+        try:
+            data = self._make_api_request(params)
+
+            pages = data.get("query", {}).get("pages", {})
+            if not pages:
+                raise ScraperException("No page found in response")
+
+            # Get the first (and only) page
+            page = next(iter(pages.values()))
+            summary = page.get("extract", "").strip()
+
+            if not summary:
+                logger.info(f"No summary available for: {query_key}")
+                summary = ""
+
+            self._cache_save(query_key, {"summary": summary}, **cache_params)
+            logger.info(f"Wikipedia summary fetched for: '{query_key}'")
+            return summary
+
+        except Exception:
+            raise
+
+    def get_article(
+        self,
+        title: Optional[str] = None,
+        pageid: Optional[int] = None,
+    ) -> str:
+        """
+        Get the full plain text content of a Wikipedia article.
+
+        Args:
+            title: Page title (e.g., "Python (programming language)")
+            pageid: Page ID (e.g., 23862)
+
+        Returns:
+            str: Full plain text article content
+
+        Raises:
+            ValueError: If neither title nor pageid provided
+            ScraperException: If API request or parsing fails
+            APIQuotaExceeded: If rate limited
+
+        Example:
+            >>> wiki = WikipediaSearch()
+            >>> article = wiki.get_article(title="Python (programming language)")
+            >>> print(article[:100])
+        """
+        query_key = self._get_page_key(title, pageid)
+
+        cache_params = {
+            "kind": "article",
+        }
+
+        if self._is_cache_valid(query_key, **cache_params):
+            cached = self._cache_get(query_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] Wikipedia article: '{query_key}'")
+                return cached.get("article", "")
+
+        params = {
+            "action": "query",
+            "prop": "extracts",
+            "explaintext": True,
+            "format": "json",
+        }
+
+        if title:
+            params["titles"] = title
+        else:
+            params["pageids"] = pageid
+
+        try:
+            data = self._make_api_request(params)
+
+            pages = data.get("query", {}).get("pages", {})
+            if not pages:
+                raise ScraperException("No page found in response")
+
+            # Get the first (and only) page
+            page = next(iter(pages.values()))
+            article = page.get("extract", "").strip()
+
+            if not article:
+                logger.info(f"No article content available for: {query_key}")
+                article = ""
+
+            self._cache_save(query_key, {"article": article}, **cache_params)
+            logger.info(f"Wikipedia article fetched for: '{query_key}'")
+            return article
+
+        except Exception:
+            raise
+
+    def get_categories(
+        self,
+        title: Optional[str] = None,
+        pageid: Optional[int] = None,
+        limit: int = 50,
+    ) -> list[str]:
+        """
+        Get the list of categories for a Wikipedia article.
+
+        Args:
+            title: Page title (e.g., "Python (programming language)")
+            pageid: Page ID (e.g., 23862)
+            limit: Max categories to return (default 50)
+
+        Returns:
+            List[str]: Category names (without 'Category:' prefix)
+
+        Raises:
+            ValueError: If neither title nor pageid provided, or invalid limit
+            ScraperException: If API request or parsing fails
+            APIQuotaExceeded: If rate limited
+
+        Example:
+            >>> wiki = WikipediaSearch()
+            >>> categories = wiki.get_categories(title="Python (programming language)")
+            >>> print(categories)
+        """
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
+
+        query_key = self._get_page_key(title, pageid)
+
+        cache_params = {
+            "kind": "categories",
+            "limit": limit,
+        }
+
+        if self._is_cache_valid(query_key, **cache_params):
+            cached = self._cache_get(query_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] Wikipedia categories: '{query_key}'")
+                return cached.get("categories", [])
+
+        params = {
+            "action": "query",
+            "prop": "categories",
+            "cllimit": min(limit, 500),  # API max is 500
+            "format": "json",
+        }
+
+        if title:
+            params["titles"] = title
+        else:
+            params["pageids"] = pageid
+
+        try:
+            data = self._make_api_request(params)
+
+            pages = data.get("query", {}).get("pages", {})
+            if not pages:
+                raise ScraperException("No page found in response")
+
+            # Get the first (and only) page
+            page = next(iter(pages.values()))
+            raw_categories = page.get("categories", [])
+
+            categories = []
+            for cat in raw_categories:
+                cat_title = cat.get("title", "")
+                if cat_title.startswith("Category:"):
+                    categories.append(cat_title[9:].strip())
+
+            if not categories:
+                logger.info(f"No categories found for: {query_key}")
+
+            self._cache_save(query_key, {"categories": categories}, **cache_params)
+            logger.info(f"Wikipedia categories fetched for: '{query_key}' ({len(categories)})")
+            return categories
+
+        except Exception:
+            raise
 
     def search_and_crawl(
         self,

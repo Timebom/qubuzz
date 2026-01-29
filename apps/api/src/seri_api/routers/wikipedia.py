@@ -26,7 +26,7 @@ async def get_wikipedia_article(
         return article
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/wikipedia/summary/{title}")
@@ -48,7 +48,7 @@ async def get_wikipedia_summary(
         return {"title": title, "summary": summary}
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/wikipedia/categories/{title}")
@@ -65,4 +65,4 @@ async def get_wikipedia_categories(
         return {"title": title, "categories": categories}
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e

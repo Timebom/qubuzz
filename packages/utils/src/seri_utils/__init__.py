@@ -38,7 +38,6 @@ from .config import (
     _ONE_MB,
     _QUERY_MINIMUM_LENGTH_LIMIT,
     _SMALL_WORD_COUNT,
-    RAW_DIR,
     SettingsConfig,
     settings,
 )
@@ -72,7 +71,6 @@ __all__ = [
     "_ONE_MB",
     "_QUERY_MINIMUM_LENGTH_LIMIT",
     "_SMALL_WORD_COUNT",
-    "RAW_DIR",
     "SettingsConfig",
     "settings",
     "CacheError",

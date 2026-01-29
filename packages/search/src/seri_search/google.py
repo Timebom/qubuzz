@@ -33,21 +33,21 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import requests
 from bs4 import BeautifulSoup
 from seri_db import SQLiteManager
-from seri_scraper.config import (
+from seri_scraper.core import WebScraper
+from seri_scraper.robots import can_fetch
+from seri_utils.config import (
     _HTTP_403_FORBIDDEN_ERROR,
     _HTTP_429_TOO_MANY_REQUEST_ERROR,
     _MAX_RESULT_LIMIT,
     SettingsConfig,
 )
-from seri_scraper.core import WebScraper
-from seri_scraper.error import (
+from seri_utils.error import (
     APIQuotaExceeded,
     DatabaseError,
     NetworkError,
     ParsingError,
     ScraperException,
 )
-from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -389,7 +389,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
     Requires `google_api_key` + `google_cx` in config.
     """
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
+    def __init__(self, config: SettingsConfig | None = None) -> None:
         super().__init__(config)
         if not (self.config.google_api_key and self.config.google_cx):
             raise ValueError("GoogleSearchAPI requires google_api_key and google_cx")
@@ -664,7 +664,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
     Uses BeautifulSoup + anti-bot headers.
     """
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
+    def __init__(self, config: SettingsConfig | None = None) -> None:
         super().__init__(config)
         self.session.headers.update(random.choice(HEADERS_POOL))
 
@@ -860,8 +860,8 @@ class GoogleSearch:
     Use this class everywhere in your code.
     """
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
-        self.config = config or ScraperConfig()
+    def __init__(self, config: SettingsConfig | None = None) -> None:
+        self.config = config or SettingsConfig()
         self.api: GoogleSearchAPI | None = None
         self.scraper = GoogleSearchScraper(self.config)
 

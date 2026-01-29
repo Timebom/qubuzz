@@ -15,7 +15,7 @@
 import json
 import logging
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Optional
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -39,6 +39,10 @@ YOUTUBE_CATEGORIES = {
     "history": "/m/03glg",       # History
     "other": None,
 }
+
+# Commonly requested parts for videos and channels
+VIDEO_PARTS = ["snippet", "contentDetails", "statistics", "status", "player", "topicDetails"]
+CHANNEL_PARTS = ["snippet", "contentDetails", "statistics", "brandingSettings", "status"]
 
 
 class YouTubeSearch:
@@ -519,6 +523,250 @@ class YouTubeSearch:
         except Exception as e:
             logger.error(f"YouTube stats fetch failed for {video_id}: {e}")
             return {}
+
+    def get_video_details(
+        self,
+        video_id: str,
+        parts: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        """
+        Retrieve detailed information about a YouTube video.
+
+        Args:
+            video_id: YouTube video ID (11 characters)
+            parts: List of parts to request (subset of VIDEO_PARTS).
+                   If None, fetches commonly used parts.
+
+        Returns:
+            Normalized video details dictionary or None if not found/error
+
+        Raises:
+            ScraperException: On general API failures
+            APIQuotaExceeded: On quota/permission issues
+
+        Example:
+            >>> yt.get_video_details("dQw4w9WgXcQ", parts=["snippet", "statistics"])
+        """
+        if not video_id or not isinstance(video_id, str) or len(video_id) != 11:
+            logger.warning(f"Invalid video_id format: {video_id}")
+            return None
+
+        # Default to useful parts if not specified
+        if parts is None:
+            parts = ["snippet", "contentDetails", "statistics"]
+
+        # Normalize and validate parts
+        requested_parts = [p for p in parts if p in VIDEO_PARTS]
+        if not requested_parts:
+            logger.warning("No valid video parts requested")
+            return None
+
+        part_str = ",".join(requested_parts)
+
+        cache_params = {
+            "kind": "video_details",
+            "parts": part_str,
+        }
+
+        if self._is_cache_valid(video_id, **cache_params):
+            cached = self._cache_get(video_id, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] YouTube video details: {video_id}")
+                return cached.get("details")
+
+        if not self.youtube:
+            logger.debug("YouTube API unavailable for video details")
+            return None
+
+        try:
+            response = self.youtube.videos().list(
+                id=video_id,
+                part=part_str,
+            ).execute()
+
+            items = response.get("items", [])
+            if not items:
+                logger.debug(f"Video not found: {video_id}")
+                return None
+
+            video = items[0]
+
+            # Build normalized result
+            details: dict[str, Any] = {"video_id": video_id}
+
+            if "snippet" in video:
+                snip = video["snippet"]
+                details.update({
+                    "title": snip.get("title", ""),
+                    "description": snip.get("description", ""),
+                    "channel_id": snip.get("channelId", ""),
+                    "channel_title": snip.get("channelTitle", ""),
+                    "published_at": snip.get("publishedAt", ""),
+                    "tags": snip.get("tags", []),
+                    "category_id": snip.get("categoryId", ""),
+                    "live_broadcast_content": snip.get("liveBroadcastContent", "none"),
+                })
+
+            if "contentDetails" in video:
+                cd = video["contentDetails"]
+                details.update({
+                    "duration": cd.get("duration", ""),
+                    "dimension": cd.get("dimension", ""),
+                    "definition": cd.get("definition", ""),
+                    "caption": cd.get("caption", "false") == "true",
+                    "licensed_content": cd.get("licensedContent", False),
+                })
+
+            if "statistics" in video:
+                stats = video["statistics"]
+                details.update({
+                    "view_count": int(stats.get("viewCount", 0)),
+                    "like_count": int(stats.get("likeCount", 0)),
+                    "comment_count": int(stats.get("commentCount", 0)),
+                    "favorite_count": int(stats.get("favoriteCount", 0)),
+                })
+
+            if "status" in video:
+                status = video["status"]
+                details["privacy_status"] = status.get("privacyStatus", "unlisted")
+
+            self._cache_save(video_id, {"details": details}, **cache_params)
+            logger.info(f"YouTube video details fetched: {video_id}")
+            return details
+
+        except HttpError as e:
+            status = getattr(e.resp, "status", None)
+            if status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_400_BAD_REQUEST_ERROR) and "quota" in str(e).lower():
+                raise APIQuotaExceeded("YouTube API quota exceeded") from e
+            logger.error(f"YouTube video details failed ({status}): {e}")
+            raise ScraperException(f"YouTube video details failed: {e}") from e
+
+        except Exception as e:
+            logger.error(f"YouTube video details error for {video_id}: {e}")
+            raise ScraperException(f"YouTube video details error: {e}") from e
+
+    def get_channel_info(
+        self,
+        channel_id: Optional[str] = None,
+        for_username: Optional[str] = None,
+        parts: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        """
+        Retrieve information about a YouTube channel.
+
+        Provide either channel_id or for_username (not both).
+
+        Args:
+            channel_id: YouTube channel ID (starts with UC...)
+            for_username: YouTube username/handle (@handle or legacy username)
+            parts: List of parts to request (subset of CHANNEL_PARTS).
+                   If None, fetches commonly used parts.
+
+        Returns:
+            Normalized channel info dictionary or None if not found/error
+
+        Example:
+            >>> yt.get_channel_info(for_username="MrBeast")
+            >>> yt.get_channel_info(channel_id="UCX6OQ3DkcsbYNE6H8uQQuVA")
+        """
+        if bool(channel_id) == bool(for_username):
+            raise ValueError("Exactly one of channel_id or for_username must be provided")
+
+        identifier = channel_id if channel_id else for_username
+        cache_key = f"channel:{identifier}"
+
+        if parts is None:
+            parts = ["snippet", "statistics", "brandingSettings"]
+
+        requested_parts = [p for p in parts if p in CHANNEL_PARTS]
+        if not requested_parts:
+            logger.warning("No valid channel parts requested")
+            return None
+
+        part_str = ",".join(requested_parts)
+
+        cache_params = {
+            "kind": "channel_info",
+            "parts": part_str,
+        }
+
+        if self._is_cache_valid(cache_key, **cache_params):
+            cached = self._cache_get(cache_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] YouTube channel info: {identifier}")
+                return cached.get("channel")
+
+        if not self.youtube:
+            logger.debug("YouTube API unavailable for channel info")
+            return None
+
+        try:
+            request_kwargs = {"part": part_str}
+
+            if channel_id:
+                request_kwargs["id"] = channel_id
+            else:
+                request_kwargs["forUsername"] = for_username if for_username else ""
+
+            response = self.youtube.channels().list(**request_kwargs).execute()
+
+            items = response.get("items", [])
+            if not items:
+                logger.debug(f"Channel not found: {identifier}")
+                return None
+
+            channel = items[0]
+
+            info: dict[str, Any] = {
+                "channel_id": channel.get("id", ""),
+                "title": "",
+                "description": "",
+                "custom_url": "",
+                "published_at": "",
+                "subscriber_count": 0,
+                "video_count": 0,
+                "view_count": 0,
+            }
+
+            if "snippet" in channel:
+                snip = channel["snippet"]
+                info.update({
+                    "title": snip.get("title", ""),
+                    "description": snip.get("description", ""),
+                    "custom_url": snip.get("customUrl", ""),
+                    "published_at": snip.get("publishedAt", ""),
+                    "country": snip.get("country", ""),
+                    "thumbnails": snip.get("thumbnails", {}),
+                })
+
+            if "statistics" in channel:
+                stats = channel["statistics"]
+                info.update({
+                    "subscriber_count": int(stats.get("subscriberCount", 0)),
+                    "video_count": int(stats.get("videoCount", 0)),
+                    "view_count": int(stats.get("viewCount", 0)),
+                    "hidden_subscriber_count": stats.get("hiddenSubscriberCount", False),
+                })
+
+            if "brandingSettings" in channel:
+                branding = channel["brandingSettings"]
+                info["banner"] = branding.get("image", {}).get("bannerExternalUrl", "")
+
+            self._cache_save(cache_key, {"channel": info}, **cache_params)
+            logger.info(f"YouTube channel info fetched: {identifier}")
+            return info
+
+        except HttpError as e:
+            status = getattr(e.resp, "status", None)
+            if status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_400_BAD_REQUEST_ERROR) and "quota" in str(e).lower():
+
+                raise APIQuotaExceeded("YouTube API quota exceeded") from e
+            logger.error(f"YouTube channel info failed ({status}): {e}")
+            raise ScraperException(f"YouTube channel info failed: {e}") from e
+
+        except Exception as e:
+            logger.error(f"YouTube channel info error for {identifier}: {e}")
+            raise ScraperException(f"YouTube channel info error: {e}") from e
 
     def search_enriched(
         self,

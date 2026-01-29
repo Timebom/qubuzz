@@ -62,7 +62,11 @@ class SettingsConfig:
     workers: int = int(os.getenv("WORKERS", "4"))
 
     # CORS
-    allowed_origins: list[str] = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000").split(',')
+    allowed_origins: list[str] = field(
+        default_factory=lambda: os.getenv(
+            "ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000"
+        ).split(",")
+    )
 
     # Core
     user_agent: str = os.getenv(

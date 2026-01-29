@@ -31,7 +31,7 @@ async def search_youtube(
         }
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/youtube/video/{video_id}")
@@ -40,7 +40,7 @@ async def get_video_details(video_id: str):
     """Get detailed information about a specific video."""
     try:
         youtube = YouTubeSearch()
-        video = await youtube.get_video_details(video_id=video_id)
+        video = youtube.get_video_details(video_id=video_id)
 
         if not video:
             raise HTTPException(status_code=404, detail="Video not found")
@@ -48,7 +48,7 @@ async def get_video_details(video_id: str):
         return video
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.get("/youtube/channel/{channel_id}")
@@ -57,7 +57,7 @@ async def get_channel_info(channel_id: str):
     """Get YouTube channel information."""
     try:
         youtube = YouTubeSearch()
-        channel = await youtube.get_channel_info(channel_id=channel_id)
+        channel = youtube.get_channel_info(channel_id=channel_id)
 
         if not channel:
             raise HTTPException(status_code=404, detail="Channel not found")
@@ -65,4 +65,4 @@ async def get_channel_info(channel_id: str):
         return channel
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
