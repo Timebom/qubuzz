@@ -14,3 +14,7 @@ uv.lock
 *.sqlite3
 *.sqlite
 *.db
+
+# Environment
+.env
+
