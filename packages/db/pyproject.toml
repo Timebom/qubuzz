@@ -11,8 +11,11 @@ authors = [
 
 dependencies = [
     "sqlalchemy >= 2.0.0",
-    "python-dotenv >= 1.0.0",
+    "seri-utils"
 ]
+
+[tool.uv.sources]
+seri-utils = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/seri_db"]

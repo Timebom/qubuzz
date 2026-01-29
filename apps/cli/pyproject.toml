@@ -12,13 +12,16 @@ authors = [
 dependencies = [
     "seri_db",
     "seri_search",
-    "seri_scraper"
+    "seri_scraper",
+    "seri_utils",
+    "rich>=14.0.0"
 ]
 
 [tool.uv.sources]
 seri-db = { workspace = true }
 seri-search = { workspace = true }
 seri-scraper = { workspace = true }
+seri-utils = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = [

@@ -34,7 +34,10 @@ _HTTP_429_TOO_MANY_REQUEST_ERROR = 429
 _HTTP_500_INTERNAL_SERVER_ERROR = 500
 _HTTP_503_SERVICE_UNAVAILABLE_ERROR = 503
 _HTTP_504_GATEWAY_TIMEOUT_ERROR = 504
-
+_HTTP_ERROR_CODE = 400
+_CONCURRENT_TASKS_NUMBER = 10
+_EXTRACT_TEXT_LIMIT = 500_000
+_ONE_MB = 1024.0
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +49,27 @@ else:
     logger.warning("No .env file found at expected location: %s", env_path)
 
 @dataclass
-class ScraperConfig:
+class SettingsConfig:
+    # project
+    project_name: str = os.getenv("PROJECT_NAME","SERI")
+    version: str = os.getenv("VERSION", "0.1.0")
+    enviroment: str = os.getenv("ENVIRONMENT", "development")
+    debug: bool = bool(os.getenv("DEBUG", "True"))
+
+    # server
+    host: str = os.getenv("HOST", "0.0.0.0")
+    port: int = int(os.getenv("PORT", "8000"))
+    workers: int = int(os.getenv("WORKERS", "4"))
+
+    # CORS
+    allowed_origins: list[str] = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000").split(',')
+
     # Core
     user_agent: str = os.getenv(
         "USER_AGENT",
         "SeriBot/1.0 (+https://github.com/timebom) saravadeshvet@gmail.com",
     )
+    rate_limit_per_minute: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
     rate_limit_sec: float = float(os.getenv("RATE_LIMIT_SEC", "1.0"))
     timeout: int = int(os.getenv("TIMEOUT", "10"))
     max_depth: int = int(os.getenv("MAX_DEPTH", "2"))
@@ -82,6 +100,7 @@ class ScraperConfig:
 
     # Common
     cache_ttl_hours: int = int(os.getenv("CACHE_TTL_HOURS", "24"))
+    cache_max_size: int = int(os.getenv("CACHE_MAX_SIZE", "1000"))
 
     # Proxies (optional, validated in scraper classes)
     proxy = ""
@@ -130,3 +149,9 @@ class ScraperConfig:
             "WIKIDATA_DEFAULT_PROPERTIES", "P50,P577,P136"
         ).split(",")
     )
+
+    # extra
+    default_max_results: int = int(os.getenv("DEFAULT_MAX_RESULTS", "10"))
+    default_timeout: int = int(os.getenv("DEFAULT_TIMEOUT", "30"))
+
+settings = SettingsConfig()

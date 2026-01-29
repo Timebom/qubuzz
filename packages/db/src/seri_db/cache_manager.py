@@ -16,25 +16,21 @@
 
 Handles clearing of:
 - SQLite database cache (scraped pages, search results)
-- Jinja2 template bytecode cache (.seri_cache/jinja2)
-- HTML output files (.seri_cache/html)
 - Python LRU caches (@lru_cache decorators)
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from seri_db import utils
+from seri_utils import utils
+from seri_utils.config import _ONE_MB
 
 logger = logging.getLogger(__name__)
-
-_ONE_MB = 1024.0
 
 class CacheManager:
     """Centralized cache management for SERI with unified .seri_cache directory."""

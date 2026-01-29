@@ -29,21 +29,21 @@ from urllib.parse import quote
 import requests
 from bs4 import BeautifulSoup
 from seri_db import SQLiteManager
-from seri_scraper.config import (
+from seri_scraper.core import WebScraper
+from seri_scraper.robots import can_fetch
+from seri_utils.config import (
     _HTTP_429_TOO_MANY_REQUEST_ERROR,
     _HTTP_503_SERVICE_UNAVAILABLE_ERROR,
     _HTTP_504_GATEWAY_TIMEOUT_ERROR,
-    ScraperConfig,
+    SettingsConfig,
 )
-from seri_scraper.core import WebScraper
-from seri_scraper.error import (
+from seri_utils.error import (
     APIQuotaExceeded,
     DatabaseError,
     NetworkError,
     ParsingError,
     ScraperException,
 )
-from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -72,14 +72,14 @@ class WikipediaSearch:
         - Search and crawl integration
     """
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
+    def __init__(self, config: SettingsConfig | None = None) -> None:
         """
         Initialize Wikipedia API client.
 
         Args:
-            config: ScraperConfig instance
+            config: SettingsConfig instance
         """
-        self.config = config or ScraperConfig()
+        self.config = config or SettingsConfig()
         self.session = requests.Session()
         self.session.headers.update(
             {

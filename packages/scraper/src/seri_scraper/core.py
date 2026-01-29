@@ -39,10 +39,13 @@ from urllib.parse import urljoin
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from bs4 import BeautifulSoup
-from seri_db import SQLiteManager
-
-from .config import ScraperConfig
-from .error import (
+from seri_utils.config import (
+    _CONCURRENT_TASKS_NUMBER,
+    _EXTRACT_TEXT_LIMIT,
+    _HTTP_ERROR_CODE,
+    SettingsConfig,
+)
+from seri_utils.error import (
     DatabaseError,
     InvalidURLError,
     NetworkError,
@@ -50,8 +53,7 @@ from .error import (
     RobotsTxtBlocked,
     ScraperException,
 )
-from .robots import can_fetch
-from .utils import (
+from seri_utils.utils import (
     content_hash,
     extract_domain,
     extract_text,
@@ -60,11 +62,11 @@ from .utils import (
     normalize_url,
 )
 
+from seri_db import SQLiteManager
+
+from .robots import can_fetch
+
 logger = logging.getLogger(__name__)
-RAW_DIR = Path(__file__).parents[4] / ".seri_cache" / "raw"
-_HTTP_ERROR_CODE = 400
-_CONCURRENT_TASKS_NUMBER = 10
-_EXTRACT_TEXT_LIMIT = 500_000
 
 class BloomFilter:
     """Ultra-fast probabilistic duplicate detector (no false negatives) - Async-safe"""
@@ -120,8 +122,8 @@ class WebScraper:
     - Integrated error handling with custom exceptions
     """
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
-        self.config = config or ScraperConfig()
+    def __init__(self, config: SettingsConfig | None = None) -> None:
+        self.config = config or SettingsConfig()
 
         # Use SQLiteManager with proper error handling
         try:
@@ -134,11 +136,11 @@ class WebScraper:
         self.rate_lock = asyncio.Lock()
         self.queue_lock = asyncio.Lock()
 
-        # Create raw directory for file storage
-        try:
-            RAW_DIR.mkdir(parents=True, exist_ok=True)
-        except Exception as e:
-            logger.warning(f"Failed to create RAW_DIR: {e}")
+        # # Create raw directory for file storage
+        # try:
+        #     Path(settings.output_dir).mkdir(parents=True, exist_ok=True)
+        # except Exception as e:
+        #     logger.warning(f"Failed to create RAW_DIR: {e}")
 
         # Async session (created per scrape() call)
         self.session: ClientSession | None = None

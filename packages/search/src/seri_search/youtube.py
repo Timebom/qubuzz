@@ -20,15 +20,15 @@ from typing import Any
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from seri_db import SQLiteManager
-from seri_scraper.config import (
+from seri_scraper.robots import can_fetch
+from seri_utils.config import (
     _HTTP_400_BAD_REQUEST_ERROR,
     _HTTP_403_FORBIDDEN_ERROR,
     _HTTP_404_NOT_FOUND_ERROR,
     _MAX_RESULT_LIMIT,
-    ScraperConfig,
+    SettingsConfig,
 )
-from seri_scraper.error import APIQuotaExceeded, DatabaseError, ScraperException
-from seri_scraper.robots import can_fetch
+from seri_utils.error import APIQuotaExceeded, DatabaseError, ScraperException
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ class YouTubeSearch:
     def __init__(
         self,
         api_key: str | None = None,
-        config: ScraperConfig | None = None,
+        config: SettingsConfig | None = None,
         db: SQLiteManager | None = None
     ) -> None:
         """
@@ -66,10 +66,10 @@ class YouTubeSearch:
 
         Args:
             api_key: YouTube Data API key (optional, uses config if not provided)
-            config: ScraperConfig instance
+            config: SettingsConfig instance
             db: SQLiteManager instance (optional)
         """
-        self.config = config or ScraperConfig()
+        self.config = config or SettingsConfig()
         self.api_key: str | None = api_key or self.config.youtube_api_key
 
         if not self.api_key:

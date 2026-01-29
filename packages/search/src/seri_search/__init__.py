@@ -14,7 +14,6 @@
 
 """
 Search Layer for Seri:
-    - config.py -> settings for search engines
     - duckduckgo.py -> ddgs wrapper for seri
     - google.py -> google search engine api wrapper for seri
     - wikidata.py -> wikidata api wrapper and sparql for seri

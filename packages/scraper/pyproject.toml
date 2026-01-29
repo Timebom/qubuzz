@@ -13,12 +13,13 @@ dependencies = [
     "aiohttp >= 3.9.0",
     "beautifulsoup4 >= 4.12.0",
     "lxml >= 5.0.0",
-    "python-dotenv >= 1.0.0",
-    "seri-db",                     # workspace reference
+    "seri-db",
+    "seri-utils",
 ]
 
 [tool.uv.sources]
 seri-db = { workspace = true }
+seri-utils = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/seri_scraper"]

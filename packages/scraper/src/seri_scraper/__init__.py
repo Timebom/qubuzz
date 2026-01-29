@@ -14,42 +14,14 @@
 
 """
 Scraper Layer for SERI:
-    - config.py -> settings for scraper bot
     - core.py -> scraper bot
-    - error.py -> specified error code
     - robots.py -> maintain legal accountability for scraping
-    - utils.py -> functionality's for Scraper Layer
 """
-
-from . import utils
-from .config import ScraperConfig
 from .core import WebScraper
-from .error import (
-    CacheError,
-    ConfigurationError,
-    ContentExtractionError,
-    DatabaseError,
-    InvalidURLError,
-    NetworkError,
-    ParsingError,
-    RobotsTxtBlocked,
-    ScraperException,
-)
 from .robots import acan_fetch, can_fetch
 
 __all__ = [
-    "ScraperConfig",
     "WebScraper",
-    "CacheError",
-    "ConfigurationError",
-    "ContentExtractionError",
-    "DatabaseError",
-    "InvalidURLError",
-    "NetworkError",
-    "ParsingError",
-    "RobotsTxtBlocked",
-    "ScraperException",
     "acan_fetch",
     "can_fetch",
-    "utils"
 ]

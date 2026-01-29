@@ -37,7 +37,7 @@ from seri_scraper.config import (
     _HTTP_403_FORBIDDEN_ERROR,
     _HTTP_429_TOO_MANY_REQUEST_ERROR,
     _MAX_RESULT_LIMIT,
-    ScraperConfig,
+    SettingsConfig,
 )
 from seri_scraper.core import WebScraper
 from seri_scraper.error import (
@@ -283,8 +283,8 @@ class GoogleSearchOperators:
 class _GoogleSearchBase:
     """Shared caching, robots, delay logic."""
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
-        self.config = config or ScraperConfig()
+    def __init__(self, config: SettingsConfig | None = None) -> None:
+        self.config = config or SettingsConfig()
         self.session = requests.Session()
         try:
             self.db = SQLiteManager()

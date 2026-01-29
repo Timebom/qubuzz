@@ -34,10 +34,10 @@ from typing import Any, Literal
 
 from ddgs import DDGS
 from seri_db import SQLiteManager
-from seri_scraper.config import _MAX_RESULT_LIMIT, ScraperConfig
 from seri_scraper.core import WebScraper
-from seri_scraper.error import DatabaseError, ScraperException
 from seri_scraper.robots import can_fetch
+from seri_utils.config import _MAX_RESULT_LIMIT, ScraperConfig
+from seri_utils.error import DatabaseError, ScraperException
 
 logger = logging.getLogger(__name__)
 

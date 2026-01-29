@@ -29,22 +29,22 @@ from urllib.parse import quote
 
 import requests
 from seri_db import SQLiteManager
-from seri_scraper.config import (
+from seri_scraper.core import WebScraper
+from seri_scraper.robots import can_fetch
+from seri_utils.config import (
     _HTTP_404_NOT_FOUND_ERROR,
     _HTTP_429_TOO_MANY_REQUEST_ERROR,
     _HTTP_500_INTERNAL_SERVER_ERROR,
     _MAX_RESULT_LIMIT,
-    ScraperConfig,
+    SettingsConfig,
 )
-from seri_scraper.core import WebScraper
-from seri_scraper.error import (
+from seri_utils.error import (
     APIQuotaExceeded,
     DatabaseError,
     NetworkError,
     ParsingError,
     ScraperException,
 )
-from seri_scraper.robots import can_fetch
 
 logger = logging.getLogger(__name__)
 
@@ -244,9 +244,9 @@ class WikidataSearch:
         "P8672": "X",
     }
 
-    def __init__(self, config: ScraperConfig | None = None) -> None:
+    def __init__(self, config: SettingsConfig | None = None) -> None:
         """Initialize Wikidata API client."""
-        self.config = config or ScraperConfig()
+        self.config = config or SettingsConfig()
         self.session = requests.Session()
         self.session.headers.update(
             {

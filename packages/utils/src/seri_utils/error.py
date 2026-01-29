@@ -15,8 +15,8 @@
 """
 Scraper Error Classes.
 
-Comprehensive exception hierarchy for SERI scraper package.
-All scraper modules should raise these exceptions for consistent error handling.
+Comprehensive exception hierarchy for SERI utils package.
+All modules should raise these exceptions for consistent error handling.
 """
 
 class ScraperException(Exception):

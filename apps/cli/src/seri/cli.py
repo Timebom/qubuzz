@@ -33,8 +33,8 @@ from rich.table import Table
 from rich.tree import Tree
 
 # Database imports (Retained for cache management commands only)
-from seri_db import CacheManager, utils
-from seri_scraper import ScraperConfig, WebScraper
+from seri_db import CacheManager
+from seri_scraper import WebScraper
 
 # Scraper imports
 from seri_search import (
@@ -45,6 +45,7 @@ from seri_search import (
     WikipediaSearch,
     YouTubeSearch,
 )
+from seri_utils import SettingsConfig, utils
 
 _MAX_DISPLAY_URL = 80
 _HIGH_TRUST_SCORE = 100
@@ -651,7 +652,7 @@ Examples:
         if args.verbose:
             logging.getLogger().setLevel(logging.DEBUG)
 
-        config = ScraperConfig()
+        config = SettingsConfig()
 
         if not args.quiet and not hasattr(args, 'quiet'):
             print_banner()
@@ -744,7 +745,7 @@ Examples:
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
 
-    config = ScraperConfig()
+    config = SettingsConfig()
 
     if not args.quiet and args.output == "rich":
         print_banner()

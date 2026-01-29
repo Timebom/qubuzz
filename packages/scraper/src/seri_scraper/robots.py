@@ -22,8 +22,8 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import aiohttp
+from seri_utils.config import _HTTP_ERROR_CODE
 
-_HTTP_ERROR_CODE = 400
 # Simple async cache for robots.txt content keyed by robots_url
 _robots_cache = OrderedDict()
 _robots_cache_lock = asyncio.Lock()

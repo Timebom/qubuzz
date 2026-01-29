@@ -11,7 +11,7 @@ async def health_check():
     """Basic health check endpoint."""
     return {
         "status": "healthy",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "version": "0.3.0",
     }
 
@@ -19,7 +19,7 @@ async def health_check():
 @router.get("/status")
 async def system_status():
     """Detailed system status with component checks."""
-    from ..config import settings
+    from seri_utils import settings
 
     return {
         "status": "operational",

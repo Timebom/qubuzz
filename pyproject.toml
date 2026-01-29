@@ -12,8 +12,9 @@ dependencies = [
     "seri-db",
     "seri-scraper",
     "seri-search",
-    "seri-api"
-    "rich>=14.0.0"
+    "seri-utils",
+    "seri-api",
+    "seri"
 ]
 
 [tool.uv]
@@ -24,7 +25,8 @@ members = [
     "packages/db",
     "packages/scraper",
     "packages/search",
-    #"apps/cli",
+    "packages/utils",
+    "apps/cli",
     "apps/api"
 ]
 
@@ -33,7 +35,10 @@ members = [
 seri-db = { workspace = true, editable = true }
 seri-scraper = { workspace = true, editable = true }
 seri-search = { workspace = true, editable = true }
+seri-utils = { workspace = true, editable = true }
 seri-api = { workspace = true, editable = true }
+seri = { workspace = true, editable = true }
+
 
 [tool.ruff]
 # Optional but highly recommended - linting/formatting config

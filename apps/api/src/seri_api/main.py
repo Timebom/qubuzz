@@ -2,15 +2,15 @@
 FastAPI main application entry point for SERI API.
 Handles application lifecycle, middleware, and router registration.
 """
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from seri_utils import settings
 
-from .config import settings
 from .routers import cache, health, search, wikipedia, youtube
 
 
@@ -18,8 +18,8 @@ from .routers import cache, health, search, wikipedia, youtube
 async def lifespan(app: FastAPI) -> AsyncGenerator:
     """Application lifespan handler for startup/shutdown events."""
     # Startup
-    print(f"SERI API v{settings.VERSION} starting...")
-    print(f"Environment: {settings.ENVIRONMENT}")
+    print(f"SERI API v{settings.version} starting...")
+    print(f"Environment: {settings.environment}")
 
     yield
 
@@ -30,18 +30,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
 def create_app() -> FastAPI:
     """Factory function to create and configure FastAPI application."""
     app = FastAPI(
-        title=settings.PROJECT_NAME,
+        title=settings.project_name,
         description="Intelligent Search Engine Retrieval Intelligence API",
-        version=settings.VERSION,
-        docs_url="/docs" if settings.DEBUG else None,
-        redoc_url="/redoc" if settings.DEBUG else None,
+        version=settings.version,
+        docs_url="/docs" if settings.debug else None,
+        redoc_url="/redoc" if settings.debug else None,
         lifespan=lifespan,
     )
 
     # CORS Middleware - allows frontend access
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.ALLOWED_ORIGINS,
+        allow_origins=settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -57,7 +57,7 @@ def create_app() -> FastAPI:
             status_code=500,
             content={
                 "error": "Internal server error",
-                "detail": str(exc) if settings.DEBUG else "An error occurred",
+                "detail": str(exc) if settings.debug else "An error occurred",
             },
         )
 
@@ -80,8 +80,8 @@ if __name__ == "__main__":
 
     uvicorn.run(
         "main:app",
-        host=settings.HOST,
-        port=settings.PORT,
-        reload=settings.DEBUG,
-        workers=settings.WORKERS if not settings.DEBUG else 1,
+        host=settings.host,
+        port=settings.port,
+        reload=settings.debug,
+        workers=settings.workers if not settings.debug else 1,
     )
