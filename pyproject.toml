@@ -23,6 +23,8 @@ members = [
     "packages/db",
     "packages/scraper",
     "packages/search",
+    #"apps/cli",
+    #"apps/api"
 ]
 
 

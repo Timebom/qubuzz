@@ -17,7 +17,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Column, Integer, String, Text, create_engine, func, select
+from sqlalchemy import Column, Integer, String, Text, create_engine, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import Session, sessionmaker
@@ -132,15 +132,16 @@ class SQLiteManager:
         try:
             cache_key_str = self._build_cache_key(source, query, **kwargs)
 
-            stmt = select(CacheKey).where(CacheKey.cache_key == cache_key_str)
-            cache_entry = session.execute(stmt).scalars().first()
-
-            if not cache_entry:
-                return None
-
-            # Update last_accessed
-            cache_entry.last_accessed = int(datetime.now().timestamp())
+            stmt = (
+                update(CacheKey)
+                .where(CacheKey.cache_key == cache_key_str)
+                .values(last_accessed=int(datetime.now().timestamp()))
+            )
+            result = session.execute(stmt)
             session.commit()
+
+            if result.rowcount == 0:
+                return None  # No rows updated = key doesn't exist
 
             # Get actual data
             stmt = select(UserRequest.data).where(

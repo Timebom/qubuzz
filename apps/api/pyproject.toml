@@ -1,0 +1,27 @@
+[project]
+name = "seri-api"
+version = "0.1.0"
+description = "API layer for Seri search engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Shvet Saravade", email = "saravadeshvet@gmail.com"}
+]
+
+dependencies = [
+    "fastapi >= 0.120.0",
+    "uvicorn >= 0.37.0",
+    "pydantic >= 2.12.0",
+    "pydantic-settings >= 2.11.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "src/seri_db",
+    "src/seri_search"
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
