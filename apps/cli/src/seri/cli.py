@@ -5,7 +5,7 @@
 SERI CLI - Intelligent Research & Data Collector
 
 Features:
-- Multi-source search (Google, DuckDuckGo, Wikipedia, Wikidata, YouTube)
+- Multi-source search (Google, DuckDuckGo, Wikipedia, Wikidata, Youtube)
 - Rich terminal output with clean aesthetics
 - Export options: JSON, JSONL, HTML
 - Trust score filtering and validation
@@ -18,9 +18,7 @@ import json
 import logging
 import sys
 import webbrowser
-from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
@@ -46,12 +44,8 @@ from seri_search import (
     YouTubeSearch,
 )
 from seri_utils import SettingsConfig, utils
-
-_MAX_DISPLAY_URL = 80
-_HIGH_TRUST_SCORE = 100
-_MID_TRUST_SCORE = 60
-_LOW_TRUST_SCORE = 30
-_MIN_SNIPPET_NUMBER = 200
+from seri_utils.constant import _MAX_DISPLAY_URL
+from seri_utils.models import ResultType, SearchResult
 
 # ==================== LOGGING & SETUP ====================
 
@@ -62,64 +56,6 @@ logging.basicConfig(
     datefmt="%H:%M:%S"
 )
 logger = logging.getLogger(__name__)
-
-# ==================== DATA CLASSES =======================
-class ResultType(Enum):
-    """Result type categories for efficient grouping."""
-    WEB_SEARCH = auto()  # auto() is faster than string values
-    WIKI = auto()
-    YOUTUBE = auto()
-
-    @property
-    def display_name(self) -> str:
-        """Human-readable name."""
-        return self.name.replace('_', ' ').title()
-
-@dataclass(slots=True, frozen=False)  # slots=True: 20% faster access in 3.13
-class SearchResult:
-    """Unified search result structure across all sources.
-    """
-    title: str
-    url: str
-    snippet: str
-    source: str
-    result_type: ResultType
-    trust_score: int = 0
-    metadata: dict[str, Any] = field(default_factory=dict)
-    timestamp: datetime | None = None
-
-    def __post_init__(self):
-        """Validate and initialize fields with fast path optimization."""
-        # Fast path: validate trust_score (most common case)
-        if not 0 <= self.trust_score <= _HIGH_TRUST_SCORE:
-            self.trust_score = max(0, min(100, self.trust_score))  # Clamp instead of error
-
-        # Lazy timestamp initialization
-        if self.timestamp is None:
-            object.__setattr__(self, 'timestamp', datetime.now())
-
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary for JSON serialization.
-
-        Optimized: reuse __dict__ instead of manual field enumeration.
-        """
-        d = {
-            "title": self.title,
-            "url": self.url,
-            "snippet": self.snippet,
-            "source": self.source,
-            "result_type": self.result_type.name.lower(),
-            "trust_score": self.trust_score,
-            "metadata": self.metadata,
-        }
-        if self.timestamp:
-            d["timestamp"] = self.timestamp.isoformat()
-        return d
-
-    @property
-    def short_snippet(self) -> str:
-        """Return truncated snippet (cached via property)."""
-        return self.snippet[:200] if len(self.snippet) > _MIN_SNIPPET_NUMBER else self.snippet
 
 # ==================== CLI RENDERER =======================
 class CLIRenderer:
@@ -155,7 +91,7 @@ class CLIRenderer:
         grouped = self.group_by_type(results)
 
         # Direct rendering – fastest and cleanest
-        for result_type in (ResultType.WEB_SEARCH, ResultType.WIKI, ResultType.YOUTUBE):
+        for result_type in (ResultType.WEB, ResultType.WIKI, ResultType.VIDEOS):
             if result_type in grouped:
                 self._render_section(result_type, grouped[result_type])
 
@@ -172,18 +108,18 @@ class CLIRenderer:
     def _render_section(self, result_type: ResultType, results: list[SearchResult]) -> None:
         """Render a section with clean rule."""
         titles = {
-            ResultType.WEB_SEARCH: ("Web Search Results", "cyan"),
+            ResultType.WEB: ("Web Search Results", "cyan"),
             ResultType.WIKI: ("Knowledge Base", "green"),
-            ResultType.YOUTUBE: ("YouTube Results", "red")
+            ResultType.VIDEOS: ("VIDEOS Results", "red")
         }
         title, color = titles[result_type]
         self.console.rule(f"[bold {color}]{title}[/bold {color}]", style=color)
 
-        if result_type == ResultType.WEB_SEARCH:
+        if result_type == ResultType.WEB:
             self._render_web(results)
         elif result_type == ResultType.WIKI:
             self._render_wiki(results)
-        elif result_type == ResultType.YOUTUBE:
+        elif result_type == ResultType.VIDEOS:
             self._render_youtube(results)
 
     def _render_web(self, results: list[SearchResult]) -> None:
@@ -236,7 +172,7 @@ class CLIRenderer:
                 self.console.print(f"   [link={r.url}]{r.url}[/link]\n")
 
     def _render_youtube(self, results: list[SearchResult]) -> None:
-        """Clean YouTube rendering."""
+        """Clean Youtube rendering."""
         for r in results:
             views = r.metadata.get('views', 'N/A')
             channel = r.metadata.get('channel', 'Unknown')
@@ -246,7 +182,7 @@ class CLIRenderer:
                 f"[cyan]Channel:[/cyan] {channel}\n"
                 f"[yellow]Views:[/yellow] {views}\n\n"
                 f"{r.short_snippet or '[dim]No description[/dim]'}\n\n"
-                f"[link={r.url}]Watch on YouTube →[/link]",
+                f"[link={r.url}]Watch on VIDEOS →[/link]",
                 border_style="bright_red",
                 padding=(1, 2),
                 expand=False
@@ -261,7 +197,7 @@ def convert_to_search_result(raw_result: dict[str, Any], source: str, result_typ
     Args:
         raw_result: Dictionary returned by the scraper.
         source: Name of the source (e.g., 'google', 'duckduckgo').
-        result_type: Type enum (WEB_SEARCH, IMAGE, etc.).
+        result_type: Type enum (WEB, IMAGE, etc.).
     """
     return SearchResult(
         title=raw_result.get("title", "Untitled"),
@@ -269,6 +205,7 @@ def convert_to_search_result(raw_result: dict[str, Any], source: str, result_typ
         url=raw_result.get("url") or raw_result.get("wikipedia_url") or raw_result.get("link", ""),
         # Handle various description field names
         snippet=raw_result.get("snippet") or raw_result.get("body") or raw_result.get("description", ""),
+        domain=raw_result.get("domain", "") or "",
         source=source,
         result_type=result_type,
         trust_score=raw_result.get("trust_score", 80),
@@ -291,7 +228,7 @@ def print_banner():
     console.print(Panel.fit(
         "[bold cyan]SERI[/bold cyan] - [bold white]Search Engine Retrieval Intelligence[/bold white]\n"
         "[dim]Trusted Research Engine with Multi-Source Search[/dim]\n\n"
-        "🔍 Google · 🔍 DuckDuckGo · 📚 Wikipedia · [▶︎] YouTube",
+        "🔍 Google · 🔍 DuckDuckGo · 📚 Wikipedia · [▶︎] VIDEOS",
         border_style="cyan",
         padding=(1, 2)
     ))
@@ -495,7 +432,7 @@ Examples:
   # Smart Search commands
   %(prog)s smart-search "quantum computing"
   %(prog)s smart-search "how to bake a cake" --auto-detect
-  %(prog)s smart-search "Python tutorials" --auto-detect --youtube --max-results 15
+  %(prog)s smart-search "Python tutorials" --auto-detect --VIDEOS --max-results 15
 
   # Cache commands
   %(prog)s cache clear   # Clear all caches
@@ -548,10 +485,10 @@ Examples:
         help="Disable Wikipedia results.",
     )
     smart_parser.add_argument(
-        "--youtube",
+        "--VIDEOS",
         dest="include_youtube",
         action="store_true",
-        help="Include YouTube results explicitly (or via intent).",
+        help="Include VIDEOS results explicitly (or via intent).",
     )
     smart_parser.add_argument(
         "--deep-crawl",
@@ -575,7 +512,7 @@ Examples:
     search_parser.add_argument("query", nargs='?', help="Search query or URL")
     search_parser.add_argument(
         "-t", "--type",
-        choices=["google", "wiki", "wikidata", "youtube", "crawl", "ddg"],
+        choices=["google", "wiki", "wikidata", "VIDEOS", "crawl", "ddg"],
         default="google",
         help="Search engine/type"
     )
@@ -688,21 +625,21 @@ Examples:
                 for sr in category_results:
                     # Determine result type based on category
                     if category == "videos":
-                        result_type = ResultType.YOUTUBE
+                        result_type = ResultType.VIDEOS
                     elif category == "wiki":
                         result_type = ResultType.WIKI
                     else:  # "web", "images", "academic"
-                        result_type = ResultType.WEB_SEARCH
+                        result_type = ResultType.WEB
 
                     results.append(SearchResult(
                         title=sr.title,
                         url=sr.url,
                         snippet=sr.snippet,
+                        domain=sr.metadata.get("domain", ""),
                         source=sr.source,
                         result_type=result_type,
                         trust_score=sr.trust_score,
-                        metadata={"domain": sr.domain, "published_at": sr.published_at},
-                        timestamp=datetime.now()
+                        metadata={"published_at": sr.metadata.get("published_at", "")},
                     ))
 
             elapsed_time = (datetime.now() - start_time).total_seconds()
@@ -776,28 +713,28 @@ Examples:
                     raw_results = ddg.search_books(args.query, backend="auto")
                     if args.legacy and args.output == "rich":
                         print_books_legacy(raw_results)
-                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB_SEARCH)
+                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
                 # Image Search
                 elif args.images:
                     raw_results = ddg.search_images(args.query, limit=args.num, region=args.region)
                     if args.legacy and args.output == "rich":
                         print_media_legacy(raw_results, "Images")
-                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB_SEARCH)
+                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
                 # Video Search
                 elif args.videos:
                     raw_results = ddg.search_videos(args.query, limit=args.num)
                     if args.legacy and args.output == "rich":
                         print_media_legacy(raw_results, "Videos")
-                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.YOUTUBE)
+                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.VIDEOS)
 
                 # News Search
                 elif args.news:
                     raw_results = ddg.search_news(args.query, limit=args.num, region=args.region)
                     if args.legacy and args.output == "rich":
                         print_media_legacy(raw_results, "News")
-                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB_SEARCH)
+                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
                 # Regular Text Search
                 else:
@@ -808,14 +745,14 @@ Examples:
                         region=args.region,
                         backend=args.backend
                     )
-                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB_SEARCH)
+                    results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
             # === GOOGLE SEARCH ===
             elif args.type == "google":
                 query = f"{args.query} filetype:pdf" if args.pdf_only else args.query
                 scraper = GoogleSearch(config=config)
                 raw_results = scraper.search(query, limit=args.num)
-                results = convert_results_batch(raw_results, "google", ResultType.WEB_SEARCH)
+                results = convert_results_batch(raw_results, "google", ResultType.WEB)
 
             # === WIKIPEDIA SEARCH ===
             elif args.type == "wiki":
@@ -838,19 +775,19 @@ Examples:
                 raw_results = scraper.search(args.query, category=category, limit=args.num)
                 results = convert_results_batch(raw_results, "wikidata", ResultType.WIKI)
 
-            # === YOUTUBE SEARCH ===
-            elif args.type == "youtube":
+            # === VIDEOS SEARCH ===
+            elif args.type == "VIDEOS":
                 scraper = YouTubeSearch(config=config)
 
                 if not scraper.api_key:
-                    console.print("[yellow]YouTube API key missing → using DuckDuckGo fallback[/yellow]")
+                    console.print("[yellow]VIDEOS API key missing → using DuckDuckGo fallback[/yellow]")
                     ddg = DuckDuckGoSearch(config=config)
                     raw_results = ddg.search_videos(args.query, limit=args.num)
                 else:
                     resp = scraper.search(args.query, max_results=args.num)
                     raw_results = resp.get("items", [])
 
-                results = convert_results_batch(raw_results, "youtube", ResultType.YOUTUBE)
+                results = convert_results_batch(raw_results, "VIDEOS", ResultType.VIDEOS)
 
             # === DIRECT CRAWL ===
             elif args.type == "crawl":

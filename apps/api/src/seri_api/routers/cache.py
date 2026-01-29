@@ -1,8 +1,7 @@
 """Cache management endpoints for monitoring and control."""
 from fastapi import APIRouter, HTTPException
 from seri_db.cache_manager import CacheManager
-
-from ..utils.rate_limit import RateLimiter
+from seri_utils.rate_limit import RateLimiter
 
 router = APIRouter()
 rate_limiter = RateLimiter()
@@ -18,7 +17,7 @@ async def get_cache_info():
         return info
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.post("/cache/clear")
@@ -31,7 +30,7 @@ async def clear_cache():
         return {"status": "success", "message": "Cache cleared", "details": result}
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @router.post("/cache/vacuum")
@@ -44,4 +43,4 @@ async def vacuum_cache():
         return {"status": "success", "message": "Cache optimized", "details": result}
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e

@@ -32,18 +32,18 @@ import logging
 import time
 from collections import OrderedDict, deque
 from collections.abc import Generator
-from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
 
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from bs4 import BeautifulSoup
-from seri_utils.config import (
+from seri_db import SQLiteManager
+from seri_utils.config import SettingsConfig
+from seri_utils.constant import (
     _CONCURRENT_TASKS_NUMBER,
     _EXTRACT_TEXT_LIMIT,
-    _HTTP_ERROR_CODE,
-    SettingsConfig,
+    _HTTP_400_BAD_REQUEST_ERROR,
 )
 from seri_utils.error import (
     DatabaseError,
@@ -61,8 +61,6 @@ from seri_utils.utils import (
     is_text_html,
     normalize_url,
 )
-
-from seri_db import SQLiteManager
 
 from .robots import can_fetch
 
@@ -236,7 +234,7 @@ class WebScraper:
                 content_type = resp.headers.get("Content-Type", "").lower()
                 status_code = resp.status
 
-                if status_code >= _HTTP_ERROR_CODE:
+                if status_code >= _HTTP_400_BAD_REQUEST_ERROR:
                     logger.debug(f"HTTP {status_code}: {url}")
                     return None
 

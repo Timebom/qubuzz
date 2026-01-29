@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from seri_utils import utils
-from seri_utils.config import _ONE_MB
+from seri_utils.constant import _ONE_MB
 
 logger = logging.getLogger(__name__)
 

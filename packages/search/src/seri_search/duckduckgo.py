@@ -30,13 +30,14 @@ import logging
 import random
 import time
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 
 from ddgs import DDGS
 from seri_db import SQLiteManager
 from seri_scraper.core import WebScraper
 from seri_scraper.robots import can_fetch
-from seri_utils.config import _MAX_RESULT_LIMIT, SettingsConfig
+from seri_utils.config import SettingsConfig
+from seri_utils.constant import _MAX_RESULT_LIMIT
 from seri_utils.error import DatabaseError, ScraperException
 
 logger = logging.getLogger(__name__)
@@ -60,8 +61,6 @@ REGIONS = {
     "de": "de-de",
     "fr": "fr-fr",
 }
-
-ResultType = Literal["text", "images", "videos", "news", "maps", "books"]
 
 
 class DuckDuckGoOperators:

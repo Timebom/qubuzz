@@ -23,7 +23,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 from urllib.parse import quote
 
 import requests
@@ -31,11 +31,13 @@ from bs4 import BeautifulSoup
 from seri_db import SQLiteManager
 from seri_scraper.core import WebScraper
 from seri_scraper.robots import can_fetch
-from seri_utils.config import (
+from seri_utils.config import SettingsConfig
+from seri_utils.constant import (
     _HTTP_429_TOO_MANY_REQUEST_ERROR,
     _HTTP_503_SERVICE_UNAVAILABLE_ERROR,
     _HTTP_504_GATEWAY_TIMEOUT_ERROR,
-    SettingsConfig,
+    _MAX_RESULT_LIMIT,
+    _MAX_SENTENCE_LIMIT,
 )
 from seri_utils.error import (
     APIQuotaExceeded,
@@ -203,7 +205,7 @@ class WikipediaSearch:
             return prefix
         return query
 
-    def _get_page_key(self, title: Optional[str], pageid: Optional[int]) -> str:
+    def _get_page_key(self, title: str | None, pageid: int | None) -> str:
         """
         Generate a cache query key from title or pageid.
 
@@ -318,7 +320,7 @@ class WikipediaSearch:
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
 
-        if not isinstance(limit, int) or limit <= 0 or limit > 50:
+        if not isinstance(limit, int) or limit <= 0 or limit > _MAX_RESULT_LIMIT:
             raise ValueError("limit must be an integer between 1 and 50")
 
         category = category.lower()
@@ -447,8 +449,8 @@ class WikipediaSearch:
 
     def get_summary(
         self,
-        title: Optional[str] = None,
-        pageid: Optional[int] = None,
+        title: str | None = None,
+        pageid: int | None = None,
         sentences: int = 5,
     ) -> str:
         """
@@ -472,7 +474,7 @@ class WikipediaSearch:
             >>> summary = wiki.get_summary(title="Python (programming language)")
             >>> print(summary)
         """
-        if sentences < 1 or sentences > 10:
+        if sentences < 1 or sentences > _MAX_SENTENCE_LIMIT:
             raise ValueError("sentences must be between 1 and 10")
 
         query_key = self._get_page_key(title, pageid)
@@ -526,8 +528,8 @@ class WikipediaSearch:
 
     def get_article(
         self,
-        title: Optional[str] = None,
-        pageid: Optional[int] = None,
+        title: str | None = None,
+        pageid: int | None = None,
     ) -> str:
         """
         Get the full plain text content of a Wikipedia article.
@@ -597,8 +599,8 @@ class WikipediaSearch:
 
     def get_categories(
         self,
-        title: Optional[str] = None,
-        pageid: Optional[int] = None,
+        title: str | None = None,
+        pageid: int | None = None,
         limit: int = 50,
     ) -> list[str]:
         """

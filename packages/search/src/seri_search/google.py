@@ -35,11 +35,11 @@ from bs4 import BeautifulSoup
 from seri_db import SQLiteManager
 from seri_scraper.core import WebScraper
 from seri_scraper.robots import can_fetch
-from seri_utils.config import (
+from seri_utils.config import SettingsConfig
+from seri_utils.constant import (
     _HTTP_403_FORBIDDEN_ERROR,
     _HTTP_429_TOO_MANY_REQUEST_ERROR,
     _MAX_RESULT_LIMIT,
-    SettingsConfig,
 )
 from seri_utils.error import (
     APIQuotaExceeded,

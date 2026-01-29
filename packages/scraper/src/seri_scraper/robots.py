@@ -22,7 +22,7 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import aiohttp
-from seri_utils.config import _HTTP_ERROR_CODE
+from seri_utils.constant import _HTTP_400_BAD_REQUEST_ERROR
 
 # Simple async cache for robots.txt content keyed by robots_url
 _robots_cache = OrderedDict()
@@ -102,7 +102,7 @@ async def acan_fetch(
                 session.get(robots_url) as response
             ):
                 # Fail-open on 4xx/5xx but cache the empty parser so we don't retry endlessly
-                if response.status >= _HTTP_ERROR_CODE:
+                if response.status >= _HTTP_400_BAD_REQUEST_ERROR:
                     async with _robots_cache_lock:
                         _robots_cache[robots_url] = rp
                     return True

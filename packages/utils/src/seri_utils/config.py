@@ -20,25 +20,6 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-#Global Constants
-_SMALL_WORD_COUNT = 2
-_MID_WORD_COUNT = 6
-_HIGH_WORD_COUNT = 8
-_ENTITY_COUNT_NUMBER = 3
-_QUERY_MINIMUM_LENGTH_LIMIT = 5
-_MAX_RESULT_LIMIT = 50
-_HTTP_400_BAD_REQUEST_ERROR = 400
-_HTTP_403_FORBIDDEN_ERROR = 403
-_HTTP_404_NOT_FOUND_ERROR = 404
-_HTTP_429_TOO_MANY_REQUEST_ERROR = 429
-_HTTP_500_INTERNAL_SERVER_ERROR = 500
-_HTTP_503_SERVICE_UNAVAILABLE_ERROR = 503
-_HTTP_504_GATEWAY_TIMEOUT_ERROR = 504
-_HTTP_ERROR_CODE = 400
-_CONCURRENT_TASKS_NUMBER = 10
-_EXTRACT_TEXT_LIMIT = 500_000
-_ONE_MB = 1024.0
-
 logger = logging.getLogger(__name__)
 
 # Load .env from project root (two levels up from this file)
@@ -53,7 +34,7 @@ class SettingsConfig:
     # project
     project_name: str = os.getenv("PROJECT_NAME","SERI")
     version: str = os.getenv("VERSION", "0.1.0")
-    enviroment: str = os.getenv("ENVIRONMENT", "development")
+    environment: str = os.getenv("ENVIRONMENT", "development")
     debug: bool = bool(os.getenv("DEBUG", "True"))
 
     # server

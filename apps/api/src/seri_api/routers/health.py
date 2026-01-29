@@ -2,6 +2,7 @@
 from datetime import UTC, datetime
 
 from fastapi import APIRouter
+from seri_utils.config import settings
 
 router = APIRouter()
 
@@ -12,25 +13,24 @@ async def health_check():
     return {
         "status": "healthy",
         "timestamp": datetime.now(UTC).isoformat(),
-        "version": "0.3.0",
+        "version": settings.version,
     }
 
 
 @router.get("/status")
 async def system_status():
     """Detailed system status with component checks."""
-    from seri_utils import settings
 
     return {
         "status": "operational",
-        "environment": settings.ENVIRONMENT,
-        "debug_mode": settings.DEBUG,
+        "environment": settings.environment,
+        "debug_mode": settings.debug,
         "components": {
             "api": "healthy",
             "cache": "healthy",
             "search_engines": {
-                "google": bool(settings.GOOGLE_API_KEY),
-                "youtube": bool(settings.YOUTUBE_API_KEY),
+                "google": bool(settings.google_api_key),
+                "youtube": bool(settings.youtube_api_key),
                 "wikipedia": True,
                 "duckduckgo": True,
             },

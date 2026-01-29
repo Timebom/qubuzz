@@ -13,20 +13,23 @@
 # limitations under the License.
 
 import logging
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 from urllib.parse import urlparse
 
 from seri_scraper.core import WebScraper
-from seri_utils.config import (
+from seri_utils.config import SettingsConfig
+from seri_utils.constant import (
     _ENTITY_COUNT_NUMBER,
     _HIGH_WORD_COUNT,
     _QUERY_MINIMUM_LENGTH_LIMIT,
     _SMALL_WORD_COUNT,
-    SettingsConfig,
+    TIER_1_DOMAINS,
+    TIER_2_DOMAINS,
+    TIER_3_DOMAINS,
 )
 from seri_utils.error import APIQuotaExceeded
+from seri_utils.models import EngineType, QueryIntent, ResultType, SearchResult
 
 from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
 from .google import GoogleSearch, GoogleSearchOperators
@@ -36,79 +39,15 @@ from .youtube import YouTubeSearch
 
 logger = logging.getLogger(__name__)
 
-@dataclass
-class SearchResult:
-    title: str
-    url: str
-    snippet: str
-    domain: str
-    source: str
-    trust_score: int
-    published_at: str | None = None
-    result_type: str = "web"
 
-    def __post_init__(self):
-        if not self.domain:
-            try:
-                self.domain = urlparse(self.url).netloc.lower()
-            except Exception:
-                self.domain = ""
-
-@dataclass
-class QueryIntent:
-    primary_type: str = "general"
-    confidence: float = 0.5
-    entities: list[str] = field(default_factory=list)
-    temporal: str = "none"
-    complexity: str = "moderate"
-    question_type: str = "none"
-    max_results: int = 10
-    needs_images: bool = False
-    needs_video: bool = False
-    needs_wiki: bool = False
-    needs_wikidata: bool = False
-    needs_crawl: bool = False
-    crawl_depth: int = 0
-    optimal_engines: list[str] = field(default_factory=lambda: ["google", "ddg"])
-    search_strategy: str = "targeted"
-    rank_by: list[str] = field(default_factory=lambda: ["trust_score", "date"])
-    prioritize_sources: list[str] = field(default_factory=list)
-    cache_ttl_hours: int = 24
-
-    def __repr__(self):
-        return (f"QueryIntent(type={self.primary_type}, confidence={self.confidence:.2f}, "
-                f"complexity={self.complexity}, question={self.question_type}, max_results={self.max_results})")
-
-TIER_1_DOMAINS = {"arxiv.org", "pubmed.ncbi.nlm.nih.gov", "ncbi.nlm.nih.gov", "nature.com", "sciencedirect.com",
-                   "science.org", "pnas.org", "doi.org", "biorxiv.org", "medrxiv.org", "researchgate.net",
-                   "who.int", "cdc.gov", "nih.gov", "fda.gov", "esa.int", "nasa.gov", "jstor.org",
-                   "ieeexplore.ieee.org", "acm.org", "springer.com", "ssrn.com", "repec.org", "nber.org",
-                   "cell.com", "thelancet.com", "wikipedia.org", "wikidata.org", "wikimedia.org",
-                   "britannica.com", "loc.gov", "archives.gov", "sec.gov", "federalregister.gov",
-                   "congress.gov", "un.org", "europa.eu", "gov.uk", "whitehouse.gov", "plos.org",
-                   "mdpi.com", "frontiersin.org", "elifesciences.org", "openaccess.org", "doaj.org", "core.ac.uk"}
-
-TIER_2_DOMAINS = {"nytimes.com", "washingtonpost.com", "theguardian.com", "bbc.com", "bbc.co.uk", "reuters.com",
-                   "apnews.com", "npr.org", "wsj.com", "bloomberg.com", "economist.com", "ft.com",
-                   "usatoday.com", "time.com", "technologyreview.com", "wired.com", "newscientist.com",
-                   "arstechnica.com", "sciencedaily.com", "phys.org", "scientificamerican.com",
-                   "spectrum.ieee.org", "stackoverflow.com", "github.com", "gitlab.com", "docs.python.org",
-                   "developer.mozilla.org", "w3.org", "ietf.org", "rfc-editor.org"}
-
-TIER_3_DOMAINS = {".edu", ".ac.uk", ".edu.au", ".ac.in", "google.com", "microsoft.com", "apple.com", "ibm.com",
-                   "amazon.com", "meta.com", "netflix.com", "nvidia.com", "intel.com", "amd.com", "medium.com",
-                   "dev.to", "hackernoon.com", "freecodecamp.org", "kaggle.com", "towardsdatascience.com",
-                   "kdnuggets.com", "coursera.org", "edx.org", "khanacademy.org", "udacity.com", "quora.com",
-                   "mathoverflow.net", "stackexchange.com"}
-
-def calculate_trust_score(domain: str, result_type: str = "web") -> int:
+def calculate_trust_score(domain: str, result_type: ResultType = ResultType.WEB) -> int:
     domain = domain.lower()
     if any(t1 in domain for t1 in TIER_1_DOMAINS): return 100
     if any(t2 in domain for t2 in TIER_2_DOMAINS): return 90
     if any(t3 in domain for t3 in TIER_3_DOMAINS): return 80
-    if result_type in ("wiki", "paper"): return 85
-    if result_type == "pdf": return 75
-    if result_type == "video": return 70
+    if result_type in (ResultType.WIKI, ResultType.ACADEMIC): return 85
+    if result_type == ResultType.NEWS: return 75
+    if result_type == ResultType.VIDEOS: return 70
     return 60
 
 class SmartSearch:
@@ -180,13 +119,13 @@ class SmartSearch:
 
         # Engine preferences
         if intent.primary_type == "academic":
-            intent.optimal_engines = ["google", "ddg"]
+            intent.optimal_engines = [EngineType.GOOGLE, EngineType.DDG]
             intent.prioritize_sources = ["arxiv.org", "scholar.google.com", "pubmed"]
         elif intent.primary_type == "news":
-            intent.optimal_engines = ["ddg", "google"]
+            intent.optimal_engines = [EngineType.DDG, EngineType.GOOGLE]
             intent.rank_by = ["date", "trust_score"]
         elif intent.primary_type == "tech":
-            intent.optimal_engines = ["google", "ddg"]
+            intent.optimal_engines = [EngineType.GOOGLE, EngineType.DDG]
             intent.prioritize_sources = ["stackoverflow.com", "github.com"]
 
         # Cache strategy
@@ -194,7 +133,7 @@ class SmartSearch:
 
         return intent
 
-    def _collect_from_engine_sync(self, source: str, results: list[dict[str, Any]], result_type: str) -> list[SearchResult]:
+    def _collect_from_engine_sync(self, source: str, results: list[dict[str, Any]], result_type: ResultType) -> list[SearchResult]:
         collected = []
         for r in results:
             url = r.get("url", "")
@@ -211,7 +150,7 @@ class SmartSearch:
                     domain=domain,
                     source=source,
                     trust_score=calculate_trust_score(domain, result_type),
-                    published_at=r.get("published_at"),
+                    metadata={"published_at": r.get("published_at")},
                     result_type=result_type,
                 ))
             except Exception as e:
@@ -227,7 +166,7 @@ class SmartSearch:
                 if criterion == "trust_score":
                     keys.append(-r.trust_score)
                 elif criterion == "date":
-                    keys.append(r.published_at or "")
+                    keys.append(r.metadata.get("published_at", "") or "")
                 elif criterion == "title":
                     keys.append(r.title.lower())
             return tuple(keys)
@@ -242,7 +181,7 @@ class SmartSearch:
         self,
         query: str,
         max_results: int = 20,
-        engine: Literal["google", "ddg", "auto"] = "auto",
+        engine: EngineType = EngineType.AUTO,
         include_wiki: bool = True,
     ) -> list[SearchResult]:
         """
@@ -267,7 +206,7 @@ class SmartSearch:
         if include_wiki:
             try:
                 wiki_results = self.wiki.search(query, limit=3)
-                self._results_buffer.extend(self._collect_from_engine_sync("wikipedia", wiki_results, "wiki"))
+                self._results_buffer.extend(self._collect_from_engine_sync("wikipedia", wiki_results, ResultType.WIKI))
             except Exception as e:
                 logger.warning(f"Wikipedia search failed: {e}")
 
@@ -275,25 +214,25 @@ class SmartSearch:
         selected_engine = engine
         if engine == "auto":
             # Try Google first, fallback to DuckDuckGo if unavailable
-            selected_engine = "google" if self.google else "ddg"
+            selected_engine = EngineType.GOOGLE if self.google else EngineType.DDG
 
         # Perform search with selected engine
-        if selected_engine == "google":
+        if selected_engine == EngineType.GOOGLE:
             try:
                 google_results = self.google.search(query, limit=max_results)
-                self._results_buffer.extend(self._collect_from_engine_sync("google", google_results, "web"))
+                self._results_buffer.extend(self._collect_from_engine_sync("google", google_results, ResultType.WEB))
                 logger.info(f"Web search using Google: {len(self._results_buffer)} results")
             except APIQuotaExceeded:
                 logger.warning("Google API quota exceeded, falling back to DuckDuckGo")
-                selected_engine = "ddg"
+                selected_engine = EngineType.DDG
             except Exception as e:
                 logger.error(f"Google search failed: {e}, falling back to DuckDuckGo")
-                selected_engine = "ddg"
+                selected_engine = EngineType.DDG
 
-        if selected_engine == "ddg":
+        if selected_engine == EngineType.DDG:
             try:
                 ddg_results = self.ddg.search(query, limit=max_results)
-                self._results_buffer.extend(self._collect_from_engine_sync("ddg", ddg_results, "web"))
+                self._results_buffer.extend(self._collect_from_engine_sync("ddg", ddg_results, ResultType.WEB))
                 logger.info(f"Web search using DuckDuckGo: {len(self._results_buffer)} results")
             except Exception as e:
                 logger.error(f"DuckDuckGo search failed: {e}")
@@ -339,8 +278,8 @@ class SmartSearch:
                         snippet=img.get("source", "")[:500],
                         domain=domain,
                         source="ddg_images",
-                        trust_score=calculate_trust_score(domain, "image"),
-                        result_type="image",
+                        trust_score=calculate_trust_score(domain, ResultType.IMAGES),
+                        result_type=ResultType.IMAGES,
                     ))
                 except Exception as e:
                     logger.debug(f"Failed to parse image result: {e}")
@@ -382,7 +321,7 @@ class SmartSearch:
 
         try:
             yt_results = self.youtube.search(query, max_results=max_results)
-            self._results_buffer.extend(self._collect_from_engine_sync("youtube", yt_results["items"], "video"))
+            self._results_buffer.extend(self._collect_from_engine_sync("youtube", yt_results["items"], ResultType.VIDEOS))
             logger.info(f"Video search: {len(self._results_buffer)} results")
         except APIQuotaExceeded:
             self._youtube_quota_exhausted = True
@@ -454,7 +393,7 @@ class SmartSearch:
         # 1. Web Search (using helper method)
         if include_web:
             try:
-                engine = intent.optimal_engines[0] if intent.optimal_engines else "auto"
+                engine = intent.optimal_engines[0] if intent.optimal_engines else EngineType.AUTO
                 web_results = self.web_search(
                     query=query,
                     max_results=max_results,
@@ -464,9 +403,9 @@ class SmartSearch:
 
                 # Categorize results
                 for r in web_results:
-                    if r.result_type == "paper":
+                    if r.result_type == ResultType.ACADEMIC:
                         results["academic"].append(r)
-                    elif r.result_type == "wiki":
+                    elif r.result_type == ResultType.WIKI:
                         results["wiki"].append(r)
                     else:
                         results["web"].append(r)
@@ -478,7 +417,7 @@ class SmartSearch:
         if intent.needs_wiki:
             try:
                 wiki_results = self.wiki.search(query, limit=3)
-                wiki_collected = self._collect_from_engine_sync("wikipedia", wiki_results, "wiki")
+                wiki_collected = self._collect_from_engine_sync("wikipedia", wiki_results, ResultType.WIKI)
                 results["wiki"].extend(wiki_collected)
             except Exception as e:
                 logger.warning(f"Wikipedia search failed in smart_search: {e}")
@@ -534,11 +473,11 @@ class SmartSearch:
                 if year_min:
                     ops = ops.after(f"{year_min}-01-01")
                 results = self.google.search_with_operators("", operators=ops, limit=10)
-                self._results_buffer.extend(self._collect_from_engine_sync(f"academic_{site}", results, "paper"))
+                self._results_buffer.extend(self._collect_from_engine_sync(f"academic_{site}", results, ResultType.ACADEMIC))
             except Exception as e:
                 logger.debug(f"Academic search on {site} failed: {e}")
 
-        return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.published_at or ""), reverse=True)[:max_results]
+        return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.metadata.get("published_at", "") or ""), reverse=True)[:max_results]
 
     def search_news(self, query: str, max_results: int = 20, recent_days: int = 7) -> list[SearchResult]:
         """News-focused search with recency filter."""
@@ -547,7 +486,7 @@ class SmartSearch:
 
         try:
             news_results = self.ddg.search_news(query, limit=max_results)
-            self._results_buffer.extend(self._collect_from_engine_sync("ddg_news", news_results, "web"))
+            self._results_buffer.extend(self._collect_from_engine_sync("ddg_news", news_results, ResultType.WEB))
         except Exception as e:
             logger.warning(f"DDG news search failed: {e}")
 
@@ -556,11 +495,11 @@ class SmartSearch:
             try:
                 ops = GoogleSearchOperators(query).after(date_after)
                 results = self.google.search_with_operators("", operators=ops, limit=max_results)
-                self._results_buffer.extend(self._collect_from_engine_sync("google_news", results, "web"))
+                self._results_buffer.extend(self._collect_from_engine_sync("google_news", results, ResultType.WEB))
             except Exception as e:
                 logger.warning(f"Google news search failed: {e}")
 
-        return sorted(self._results_buffer, key=lambda r: (r.published_at or "", -r.trust_score), reverse=True)[:max_results]
+        return sorted(self._results_buffer, key=lambda r: (r.metadata.get("published_at") or "", -r.trust_score), reverse=True)[:max_results]
 
     def search_tech(self, query: str, max_results: int = 20, include_github: bool = True) -> list[SearchResult]:
         """Tech/developer-focused search prioritizing documentation and code repositories."""
@@ -575,14 +514,14 @@ class SmartSearch:
             try:
                 ops = GoogleSearchOperators(query).site(site)
                 results = self.google.search_with_operators("", operators=ops, limit=8)
-                self._results_buffer.extend(self._collect_from_engine_sync(f"tech_{site}", results, "web"))
+                self._results_buffer.extend(self._collect_from_engine_sync(f"tech_{site}", results, ResultType.WEB))
             except Exception as e:
                 logger.debug(f"Tech search on {site} failed: {e}")
 
         try:
             tech_query = DuckDuckGoOperators.quick_tech_search(query)
             results = self.ddg.search(tech_query, limit=max_results)
-            self._results_buffer.extend(self._collect_from_engine_sync("ddg_tech", results, "web"))
+            self._results_buffer.extend(self._collect_from_engine_sync("ddg_tech", results, ResultType.WEB))
         except Exception as e:
             logger.debug(f"DDG tech search failed: {e}")
 

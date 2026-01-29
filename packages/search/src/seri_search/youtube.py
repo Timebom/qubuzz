@@ -15,18 +15,19 @@
 import json
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Any
 
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from seri_db import SQLiteManager
 from seri_scraper.robots import can_fetch
-from seri_utils.config import (
+from seri_utils.config import SettingsConfig
+from seri_utils.constant import (
     _HTTP_400_BAD_REQUEST_ERROR,
     _HTTP_403_FORBIDDEN_ERROR,
     _HTTP_404_NOT_FOUND_ERROR,
     _MAX_RESULT_LIMIT,
-    SettingsConfig,
+    _YOUTUBE_VIDEO_ID_LENGTH,
 )
 from seri_utils.error import APIQuotaExceeded, DatabaseError, ScraperException
 
@@ -547,7 +548,7 @@ class YouTubeSearch:
         Example:
             >>> yt.get_video_details("dQw4w9WgXcQ", parts=["snippet", "statistics"])
         """
-        if not video_id or not isinstance(video_id, str) or len(video_id) != 11:
+        if not video_id or not isinstance(video_id, str) or len(video_id) != _YOUTUBE_VIDEO_ID_LENGTH:
             logger.warning(f"Invalid video_id format: {video_id}")
             return None
 
@@ -647,8 +648,8 @@ class YouTubeSearch:
 
     def get_channel_info(
         self,
-        channel_id: Optional[str] = None,
-        for_username: Optional[str] = None,
+        channel_id: str | None = None,
+        for_username: str | None = None,
         parts: list[str] | None = None,
     ) -> dict[str, Any] | None:
         """
