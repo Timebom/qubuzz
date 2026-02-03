@@ -19,6 +19,7 @@ Comprehensive exception hierarchy for SERI utils package.
 All modules should raise these exceptions for consistent error handling.
 """
 
+
 class ScraperException(Exception):
     """Base exception for scraper-related errors."""
 
@@ -39,44 +40,59 @@ class ScraperException(Exception):
 
 class APIQuotaExceeded(ScraperException):
     """Raised when an upstream API quota or rate limit is exceeded."""
+
     pass
 
 
 class RobotsTxtBlocked(ScraperException):
     """Raised when robots.txt disallows crawling a URL."""
+
     pass
 
 
 class InvalidURLError(ScraperException):
     """Raised when a URL is malformed or invalid."""
+
     pass
 
 
 class NetworkError(ScraperException):
     """Raised for network-related failures (timeout, connection errors)."""
+
     pass
 
 
 class ParsingError(ScraperException):
     """Raised when HTML/JSON/XML parsing fails."""
+
     pass
 
 
 class CacheError(ScraperException):
     """Raised when cache operations fail."""
+
     pass
 
 
 class DatabaseError(ScraperException):
     """Raised when database operations fail."""
+
     pass
 
 
 class ConfigurationError(ScraperException):
     """Raised when configuration is invalid or missing."""
+
     pass
 
 
 class ContentExtractionError(ScraperException):
     """Raised when content extraction from a page fails."""
+
+    pass
+
+
+class UnicodeDecodingError(ScraperException):
+    """Raised when Unicode Decoding Fails."""
+
     pass

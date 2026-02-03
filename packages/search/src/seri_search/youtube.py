@@ -30,14 +30,15 @@ from seri_utils.constant import (
     _YOUTUBE_VIDEO_ID_LENGTH,
 )
 from seri_utils.error import APIQuotaExceeded, DatabaseError, ScraperException
+from seri_utils.models import SearchData
 
 logger = logging.getLogger(__name__)
 
 YOUTUBE_CATEGORIES = {
-    "books": "/m/0bzvm2",        # Books & Literature
-    "entertainment": "/m/02jhs", # Entertainment
-    "games": "/m/0bzvm2",        # Gaming (placeholder)
-    "history": "/m/03glg",       # History
+    "books": "/m/0bzvm2",  # Books & Literature
+    "entertainment": "/m/02jhs",  # Entertainment
+    "games": "/m/0bzvm2",  # Gaming (placeholder)
+    "history": "/m/03glg",  # History
     "other": None,
 }
 
@@ -64,7 +65,7 @@ class YouTubeSearch:
         self,
         api_key: str | None = None,
         config: SettingsConfig | None = None,
-        db: SQLiteManager | None = None
+        db: SQLiteManager | None = None,
     ) -> None:
         """
         Initialize YouTube API client.
@@ -79,8 +80,7 @@ class YouTubeSearch:
 
         if not self.api_key:
             logger.warning(
-                "YouTube API key missing – search disabled. "
-                "Use web search + crawl fallback."
+                "YouTube API key missing – search disabled. Use web search + crawl fallback."
             )
             self.youtube = None
         else:
@@ -103,9 +103,7 @@ class YouTubeSearch:
 
     def _check_robots(self) -> None:
         if not can_fetch("https://en.wikipedia.org", user_agent=self.config.user_agent):
-            logger.warning(
-                "Wikipedia blocked by robots.txt – proceeding (API calls are allowed)"
-            )
+            logger.warning("Wikipedia blocked by robots.txt – proceeding (API calls are allowed)")
 
     def _is_cache_valid(self, query: str, **kwargs) -> bool:
         """
@@ -182,18 +180,18 @@ class YouTubeSearch:
 
     def search(
         self,
-        query: str,
-        category: str = "other",
-        max_results: int | None = None,
+        search_data: SearchData,
         page_token: str | None = None,
     ) -> dict[str, Any]:
         """
         Search videos using YouTube Data API search.list endpoint.
 
         Args:
-            query: Raw search query (e.g., "machine learning tutorials")
-            category: Category filter ("books", "entertainment", "games", "history", "other")
-            max_results: Max results per page (1-50, default from config)
+            search_data: SearchData(
+                query: Raw search query (e.g., "machine learning tutorials")
+                category: Category filter ("books", "entertainment", "games", "history", "other")
+                max_results: Max results per page (1-50, default from config)
+            )
             page_token: Pagination token from previous response
 
         Returns:
@@ -212,31 +210,32 @@ class YouTubeSearch:
 
         Example:
             >>> yt = YouTubeScraper(api_key="YOUR_KEY")
-            >>> results = yt.search("python tutorials", max_results=10)
+            >>> results = yt.search(SearchData("python tutorials", max_results=10))
             >>> print(f"Found {len(results['items'])} videos")
         """
-        if not isinstance(query, str) or not query.strip():
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
-        if max_results is None:
-            max_results = self.config.youtube_max_results
-
-        if not isinstance(max_results, int) or max_results <= 0 or max_results > _MAX_RESULT_LIMIT:
+        if (
+            not isinstance(search_data.max_results, int)
+            or search_data.max_results <= 0
+            or search_data.max_results > _MAX_RESULT_LIMIT
+        ):
             raise ValueError("max_results must be an integer between 1 and 50")
 
         # Cache parameters (SQLiteManager handles key generation)
         cache_params = {
             "kind": "search",
-            "category": category,
-            "limit": max_results,
+            "category": search_data.category,
+            "limit": search_data.max_results,
             "page_token": page_token or "",
         }
 
         # Check cache with RAW query
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] YouTube: '{query}'")
+                logger.info(f"[CACHE] YouTube: '{search_data.query}'")
                 return cached.get("results", {"items": [], "nextPageToken": None})
 
         if not self.youtube:
@@ -245,12 +244,12 @@ class YouTubeSearch:
 
         try:
             request = self.youtube.search().list(
-                q=query,
+                q=search_data.query,
                 type="video",
                 part="id,snippet",
-                maxResults=max_results,
+                maxResults=search_data.max_results,
                 pageToken=page_token,
-                topicId=YOUTUBE_CATEGORIES.get(category.lower()),
+                topicId=YOUTUBE_CATEGORIES.get(search_data.category.lower()),
             )
             response = request.execute()
 
@@ -284,8 +283,8 @@ class YouTubeSearch:
                 "nextPageToken": response.get("nextPageToken"),
             }
 
-            self._cache_save(query, {"results": result}, **cache_params)
-            logger.info(f"YouTube search returned {len(items)} results for: {query}")
+            self._cache_save(search_data.query, {"results": result}, **cache_params)
+            logger.info(f"YouTube search returned {len(items)} results for: '{search_data.query}'")
             return result
 
         except HttpError as e:
@@ -302,7 +301,9 @@ class YouTubeSearch:
                     raise APIQuotaExceeded("YouTube API quota exceeded") from e
                 else:
                     logger.error(f"YouTube API permission denied: {reason}")
-                    raise APIQuotaExceeded(f"YouTube API key invalid or permission denied: {reason}") from e
+                    raise APIQuotaExceeded(
+                        f"YouTube API key invalid or permission denied: {reason}"
+                    ) from e
 
             elif status == _HTTP_400_BAD_REQUEST_ERROR:
                 logger.error(f"YouTube API invalid request: {e}")
@@ -346,8 +347,7 @@ class YouTubeSearch:
         while fetched < max_total:
             try:
                 resp = self.search(
-                    query=query,
-                    max_results=min(50, max_total - fetched),
+                    SearchData(query=query, max_results=min(50, max_total - fetched)),
                     page_token=page_token,
                 )
             except APIQuotaExceeded:
@@ -407,10 +407,14 @@ class YouTubeSearch:
             return None
 
         try:
-            resp = self.youtube.videos().list(
-                id=video_id,
-                part="snippet,statistics,contentDetails",
-            ).execute()
+            resp = (
+                self.youtube.videos()
+                .list(
+                    id=video_id,
+                    part="snippet,statistics,contentDetails",
+                )
+                .execute()
+            )
 
             items = resp.get("items", [])
             if not items:
@@ -497,10 +501,14 @@ class YouTubeSearch:
             return {}
 
         try:
-            resp = self.youtube.videos().list(
-                id=video_id,
-                part="statistics",
-            ).execute()
+            resp = (
+                self.youtube.videos()
+                .list(
+                    id=video_id,
+                    part="statistics",
+                )
+                .execute()
+            )
 
             items = resp.get("items", [])
             if not items:
@@ -548,7 +556,11 @@ class YouTubeSearch:
         Example:
             >>> yt.get_video_details("dQw4w9WgXcQ", parts=["snippet", "statistics"])
         """
-        if not video_id or not isinstance(video_id, str) or len(video_id) != _YOUTUBE_VIDEO_ID_LENGTH:
+        if (
+            not video_id
+            or not isinstance(video_id, str)
+            or len(video_id) != _YOUTUBE_VIDEO_ID_LENGTH
+        ):
             logger.warning(f"Invalid video_id format: {video_id}")
             return None
 
@@ -580,10 +592,14 @@ class YouTubeSearch:
             return None
 
         try:
-            response = self.youtube.videos().list(
-                id=video_id,
-                part=part_str,
-            ).execute()
+            response = (
+                self.youtube.videos()
+                .list(
+                    id=video_id,
+                    part=part_str,
+                )
+                .execute()
+            )
 
             items = response.get("items", [])
             if not items:
@@ -597,35 +613,41 @@ class YouTubeSearch:
 
             if "snippet" in video:
                 snip = video["snippet"]
-                details.update({
-                    "title": snip.get("title", ""),
-                    "description": snip.get("description", ""),
-                    "channel_id": snip.get("channelId", ""),
-                    "channel_title": snip.get("channelTitle", ""),
-                    "published_at": snip.get("publishedAt", ""),
-                    "tags": snip.get("tags", []),
-                    "category_id": snip.get("categoryId", ""),
-                    "live_broadcast_content": snip.get("liveBroadcastContent", "none"),
-                })
+                details.update(
+                    {
+                        "title": snip.get("title", ""),
+                        "description": snip.get("description", ""),
+                        "channel_id": snip.get("channelId", ""),
+                        "channel_title": snip.get("channelTitle", ""),
+                        "published_at": snip.get("publishedAt", ""),
+                        "tags": snip.get("tags", []),
+                        "category_id": snip.get("categoryId", ""),
+                        "live_broadcast_content": snip.get("liveBroadcastContent", "none"),
+                    }
+                )
 
             if "contentDetails" in video:
                 cd = video["contentDetails"]
-                details.update({
-                    "duration": cd.get("duration", ""),
-                    "dimension": cd.get("dimension", ""),
-                    "definition": cd.get("definition", ""),
-                    "caption": cd.get("caption", "false") == "true",
-                    "licensed_content": cd.get("licensedContent", False),
-                })
+                details.update(
+                    {
+                        "duration": cd.get("duration", ""),
+                        "dimension": cd.get("dimension", ""),
+                        "definition": cd.get("definition", ""),
+                        "caption": cd.get("caption", "false") == "true",
+                        "licensed_content": cd.get("licensedContent", False),
+                    }
+                )
 
             if "statistics" in video:
                 stats = video["statistics"]
-                details.update({
-                    "view_count": int(stats.get("viewCount", 0)),
-                    "like_count": int(stats.get("likeCount", 0)),
-                    "comment_count": int(stats.get("commentCount", 0)),
-                    "favorite_count": int(stats.get("favoriteCount", 0)),
-                })
+                details.update(
+                    {
+                        "view_count": int(stats.get("viewCount", 0)),
+                        "like_count": int(stats.get("likeCount", 0)),
+                        "comment_count": int(stats.get("commentCount", 0)),
+                        "favorite_count": int(stats.get("favoriteCount", 0)),
+                    }
+                )
 
             if "status" in video:
                 status = video["status"]
@@ -637,7 +659,10 @@ class YouTubeSearch:
 
         except HttpError as e:
             status = getattr(e.resp, "status", None)
-            if status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_400_BAD_REQUEST_ERROR) and "quota" in str(e).lower():
+            if (
+                status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_400_BAD_REQUEST_ERROR)
+                and "quota" in str(e).lower()
+            ):
                 raise APIQuotaExceeded("YouTube API quota exceeded") from e
             logger.error(f"YouTube video details failed ({status}): {e}")
             raise ScraperException(f"YouTube video details failed: {e}") from e
@@ -731,23 +756,27 @@ class YouTubeSearch:
 
             if "snippet" in channel:
                 snip = channel["snippet"]
-                info.update({
-                    "title": snip.get("title", ""),
-                    "description": snip.get("description", ""),
-                    "custom_url": snip.get("customUrl", ""),
-                    "published_at": snip.get("publishedAt", ""),
-                    "country": snip.get("country", ""),
-                    "thumbnails": snip.get("thumbnails", {}),
-                })
+                info.update(
+                    {
+                        "title": snip.get("title", ""),
+                        "description": snip.get("description", ""),
+                        "custom_url": snip.get("customUrl", ""),
+                        "published_at": snip.get("publishedAt", ""),
+                        "country": snip.get("country", ""),
+                        "thumbnails": snip.get("thumbnails", {}),
+                    }
+                )
 
             if "statistics" in channel:
                 stats = channel["statistics"]
-                info.update({
-                    "subscriber_count": int(stats.get("subscriberCount", 0)),
-                    "video_count": int(stats.get("videoCount", 0)),
-                    "view_count": int(stats.get("viewCount", 0)),
-                    "hidden_subscriber_count": stats.get("hiddenSubscriberCount", False),
-                })
+                info.update(
+                    {
+                        "subscriber_count": int(stats.get("subscriberCount", 0)),
+                        "video_count": int(stats.get("videoCount", 0)),
+                        "view_count": int(stats.get("viewCount", 0)),
+                        "hidden_subscriber_count": stats.get("hiddenSubscriberCount", False),
+                    }
+                )
 
             if "brandingSettings" in channel:
                 branding = channel["brandingSettings"]
@@ -759,8 +788,10 @@ class YouTubeSearch:
 
         except HttpError as e:
             status = getattr(e.resp, "status", None)
-            if status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_400_BAD_REQUEST_ERROR) and "quota" in str(e).lower():
-
+            if (
+                status in (_HTTP_403_FORBIDDEN_ERROR, _HTTP_400_BAD_REQUEST_ERROR)
+                and "quota" in str(e).lower()
+            ):
                 raise APIQuotaExceeded("YouTube API quota exceeded") from e
             logger.error(f"YouTube channel info failed ({status}): {e}")
             raise ScraperException(f"YouTube channel info failed: {e}") from e
@@ -771,9 +802,7 @@ class YouTubeSearch:
 
     def search_enriched(
         self,
-        query: str,
-        category: str = "other",
-        max_results: int = 10,
+        search_data: SearchData,
         include_infobox: bool = True,
         include_properties: list[str] | None = None,
     ) -> list[dict[str, Any]]:
@@ -781,9 +810,11 @@ class YouTubeSearch:
         Convenience: search + attach infobox/properties as needed.
 
         Args:
-            query: Search query
-            category: Category filter
-            max_results: Max results to return
+            search_data: SearchData(
+                query: Search query
+                category: Category filter
+                max_results: Max results to return
+            )
             include_infobox: Whether to fetch infobox data
             include_properties: List of properties to extract
 
@@ -793,14 +824,22 @@ class YouTubeSearch:
         Example:
             >>> yt = YouTubeScraper(api_key="YOUR_KEY")
             >>> results = yt.search_enriched(
-            ...     "python tutorials",
-            ...     max_results=5,
-            ...     include_infobox=True,
+            ...     search_data = SearchData(
+            ...        "python tutorials",
+            ...         max_results=5,
+            ...         include_infobox=True
+            ...     ),
             ...     include_properties=["viewCount", "likeCount"]
             ... )
         """
         try:
-            resp = self.search(query=query, category=category, max_results=max_results)
+            resp = self.search(
+                SearchData(
+                    query=search_data.query,
+                    category=search_data.category,
+                    max_results=search_data.max_results,
+                )
+            )
         except (ScraperException, APIQuotaExceeded) as e:
             logger.error(f"YouTube search_enriched failed: {e}")
             return []
@@ -841,10 +880,12 @@ class YouTubeSearch:
             except Exception as e:
                 logger.warning(f"Failed to enrich YouTube result: {e}")
                 # Still append basic item without enrichment
-                enriched.append({
-                    "url": r.get("url", ""),
-                    "title": r.get("title", ""),
-                    "snippet": r.get("snippet", ""),
-                })
+                enriched.append(
+                    {
+                        "url": r.get("url", ""),
+                        "title": r.get("title", ""),
+                        "snippet": r.get("snippet", ""),
+                    }
+                )
 
         return enriched

@@ -1,4 +1,5 @@
 """Rate limiting implementation for API endpoints."""
+
 import time
 from collections import defaultdict
 from collections.abc import Callable
@@ -28,8 +29,7 @@ class RateLimiter:
 
         # Clean old requests
         self.requests[identifier] = [
-            req_time for req_time in self.requests[identifier]
-            if now - req_time < self.window
+            req_time for req_time in self.requests[identifier] if now - req_time < self.window
         ]
 
         # Check limit
@@ -42,6 +42,7 @@ class RateLimiter:
 
     def limit(self) -> Callable:
         """Decorator for rate limiting endpoints."""
+
         def decorator(func: Callable) -> Callable:
             @wraps(func)
             async def wrapper(*args, **kwargs):
@@ -62,4 +63,5 @@ class RateLimiter:
                 return await func(*args, **kwargs)
 
             return wrapper
+
         return decorator

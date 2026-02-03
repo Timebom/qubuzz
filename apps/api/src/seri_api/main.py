@@ -2,6 +2,7 @@
 FastAPI main application entry point for SERI API.
 Handles application lifecycle, middleware, and router registration.
 """
+
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 

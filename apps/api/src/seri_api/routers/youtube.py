@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, HTTPException, Query
 from seri_search.youtube import YouTubeSearch
+from seri_utils.models import SearchData
 from seri_utils.rate_limit import RateLimiter
 
 router = APIRouter()
@@ -17,10 +18,7 @@ async def search_youtube(
     """Search YouTube videos."""
     try:
         youtube = YouTubeSearch()
-        results = youtube.search(
-            query=q,
-            max_results=max_results
-        )
+        results = youtube.search(SearchData(query=q, max_results=max_results))
 
         return {
             "query": q,

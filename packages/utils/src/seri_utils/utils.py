@@ -19,6 +19,7 @@ import re
 from functools import cache
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urljoin as _stdlib_urljoin
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ def gzip_decompress(blob: bytes, max_size: int = 10_000_000) -> str:
         if len(decompressed) > max_size:
             raise ValueError(f"Decompressed data exceeds {max_size} bytes")
         return decompressed.decode("utf-8")
+
 
 def content_hash(html: str) -> str:
     """SHA-256 hash of the raw HTML (used for change detection)."""
@@ -89,10 +91,28 @@ def is_text_html(content_type: str | None) -> bool:
     if not content_type:
         return False
     lowered = content_type.lower()
-    return any(
-        ct in lowered
-        for ct in ("text/html", "application/xhtml+xml")
-    )
+    return any(ct in lowered for ct in ("text/html", "application/xhtml+xml"))
+
+
+def join_url(base: str, rel: str | None) -> str:
+    """
+    Join a relative URL with a base URL and apply normalization consistent
+    with normalize_url(). Drops fragments and normalizes scheme/host.
+    """
+    if not rel or not isinstance(rel, str):
+        return ""
+
+    joined = _stdlib_urljoin(base.rstrip("/") + "/", rel.lstrip("/"))
+    parsed = urlparse(joined)
+
+    if parsed.scheme not in ("http", "https"):
+        return ""
+
+    path = parsed.path.rstrip("/") or "/"
+    query = f"?{parsed.query}" if parsed.query else ""
+
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}{query}"
+
 
 class CacheKeyBuilder:
     """
@@ -114,24 +134,22 @@ class CacheKeyBuilder:
 
 
 # Pre-compile regex patterns
-_ANSI_PATTERN = re.compile(r'\x1b\[[0-9;]*m')
-_WHITESPACE_PATTERN = re.compile(r'\s+')
+_ANSI_PATTERN = re.compile(r"\x1b\[[0-9;]*m")
+_WHITESPACE_PATTERN = re.compile(r"\s+")
 _HIGH_SCORE = 80
 _MID_SCORE = 50
-TRUST_COLOR_HEX = {
-    "high": "#10b981",
-    "medium": "#f59e0b",
-    "low": "#ef4444"
-}
+TRUST_COLOR_HEX = {"high": "#10b981", "medium": "#f59e0b", "low": "#ef4444"}
+
 
 @cache
 def sanitize_terminal(text: str) -> str:
     """Remove ANSI codes and clean text."""
     if not text:
         return ""
-    text = _ANSI_PATTERN.sub('', text)
-    text = _WHITESPACE_PATTERN.sub(' ', text)
+    text = _ANSI_PATTERN.sub("", text)
+    text = _WHITESPACE_PATTERN.sub(" ", text)
     return text.strip()
+
 
 @cache
 def trust_emoji(score: int) -> str:
@@ -140,6 +158,7 @@ def trust_emoji(score: int) -> str:
     elif score >= _MID_SCORE:
         return "🟡"
     return "🔴"
+
 
 @cache
 def trust_color(score: int) -> str:

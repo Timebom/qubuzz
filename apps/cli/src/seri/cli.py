@@ -45,29 +45,25 @@ from seri_search import (
 )
 from seri_utils import SettingsConfig, utils
 from seri_utils.constant import _MAX_DISPLAY_URL
-from seri_utils.models import ResultType, SearchResult
+from seri_utils.models import ResultType, SearchData, SearchResult
 
 # ==================== LOGGING & SETUP ====================
 
 console = Console()
 logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)-8s | %(message)s",
-    datefmt="%H:%M:%S"
+    level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s", datefmt="%H:%M:%S"
 )
 logger = logging.getLogger(__name__)
+
 
 # ==================== CLI RENDERER =======================
 class CLIRenderer:
     """Clean and fast terminal renderer using Rich."""
 
-    __slots__ = ('console', 'max_snippet_len', 'max_metadata_items')
+    __slots__ = ("console", "max_snippet_len", "max_metadata_items")
 
     def __init__(
-        self,
-        width: int | None = None,
-        max_snippet_len: int = 200,
-        max_metadata_items: int = 10
+        self, width: int | None = None, max_snippet_len: int = 200, max_metadata_items: int = 10
     ):
         super().__init__()
         self.max_snippet_len = max_snippet_len
@@ -79,7 +75,7 @@ class CLIRenderer:
             color_system="auto",
             legacy_windows=False,
             soft_wrap=True,
-            highlight=False  # Prevents Rich from re-highlighting markup
+            highlight=False,  # Prevents Rich from re-highlighting markup
         )
 
     def render(self, results: list[SearchResult]) -> None:
@@ -96,21 +92,21 @@ class CLIRenderer:
                 self._render_section(result_type, grouped[result_type])
 
     def group_by_type(self, results: list[SearchResult]) -> dict[ResultType, list[SearchResult]]:
-            """Fast grouping using dictionary setdefault.
+        """Fast grouping using dictionary setdefault.
 
-            Optimized: single-pass iteration with setdefault.
-            """
-            grouped: dict[ResultType, list[SearchResult]] = {}
-            for result in results:
-                grouped.setdefault(result.result_type, []).append(result)
-            return grouped
+        Optimized: single-pass iteration with setdefault.
+        """
+        grouped: dict[ResultType, list[SearchResult]] = {}
+        for result in results:
+            grouped.setdefault(result.result_type, []).append(result)
+        return grouped
 
     def _render_section(self, result_type: ResultType, results: list[SearchResult]) -> None:
         """Render a section with clean rule."""
         titles = {
             ResultType.WEB: ("Web Search Results", "cyan"),
             ResultType.WIKI: ("Knowledge Base", "green"),
-            ResultType.VIDEOS: ("VIDEOS Results", "red")
+            ResultType.VIDEOS: ("VIDEOS Results", "red"),
         }
         title, color = titles[result_type]
         self.console.rule(f"[bold {color}]{title}[/bold {color}]", style=color)
@@ -133,16 +129,18 @@ class CLIRenderer:
             snippet = r.short_snippet
             url = r.url or "[dim](no url)[/dim]"
 
-            self.console.print(Panel(
-                f"[bold white]{title}[/bold white]\n"
-                f"[dim blue]{url}[/dim blue]\n\n"
-                f"{snippet}\n\n"
-                f"[yellow]Source:[/yellow] {r.source}  {emoji}  [bold {color}]{r.trust_score}/100[/bold {color}]",
-                title=f"[cyan]#{idx}[/cyan]",
-                border_style="bright_blue",
-                padding=(1, 2),
-                expand=False
-            ))
+            self.console.print(
+                Panel(
+                    f"[bold white]{title}[/bold white]\n"
+                    f"[dim blue]{url}[/dim blue]\n\n"
+                    f"{snippet}\n\n"
+                    f"[yellow]Source:[/yellow] {r.source}  {emoji}  [bold {color}]{r.trust_score}/100[/bold {color}]",
+                    title=f"[cyan]#{idx}[/cyan]",
+                    border_style="bright_blue",
+                    padding=(1, 2),
+                    expand=False,
+                )
+            )
 
     def _render_wiki(self, results: list[SearchResult]) -> None:
         """Clean wiki rendering."""
@@ -152,21 +150,25 @@ class CLIRenderer:
                 table.add_column("Key", style="cyan", width=20)
                 table.add_column("Value", style="white")
 
-                for key, value in list(r.metadata.items())[:self.max_metadata_items]:
+                for key, value in list(r.metadata.items())[: self.max_metadata_items]:
                     table.add_row(str(key), str(value)[:150])
 
-                self.console.print(Panel(
-                    table,
-                    title=f"[bold green]{r.title}[/bold green]",
-                    border_style="green",
-                    padding=1
-                ))
+                self.console.print(
+                    Panel(
+                        table,
+                        title=f"[bold green]{r.title}[/bold green]",
+                        border_style="green",
+                        padding=1,
+                    )
+                )
             else:
-                self.console.print(Panel(
-                    r.short_snippet or "[dim]No description[/dim]",
-                    title=r.title,
-                    border_style="green"
-                ))
+                self.console.print(
+                    Panel(
+                        r.short_snippet or "[dim]No description[/dim]",
+                        title=r.title,
+                        border_style="green",
+                    )
+                )
 
             if r.url:
                 self.console.print(f"   [link={r.url}]{r.url}[/link]\n")
@@ -174,23 +176,29 @@ class CLIRenderer:
     def _render_youtube(self, results: list[SearchResult]) -> None:
         """Clean Youtube rendering."""
         for r in results:
-            views = r.metadata.get('views', 'N/A')
-            channel = r.metadata.get('channel', 'Unknown')
+            views = r.metadata.get("views", "N/A")
+            channel = r.metadata.get("channel", "Unknown")
 
-            self.console.print(Panel(
-                f"[bold white]{r.title}[/bold white]\n\n"
-                f"[cyan]Channel:[/cyan] {channel}\n"
-                f"[yellow]Views:[/yellow] {views}\n\n"
-                f"{r.short_snippet or '[dim]No description[/dim]'}\n\n"
-                f"[link={r.url}]Watch on VIDEOS →[/link]",
-                border_style="bright_red",
-                padding=(1, 2),
-                expand=False
-            ))
+            self.console.print(
+                Panel(
+                    f"[bold white]{r.title}[/bold white]\n\n"
+                    f"[cyan]Channel:[/cyan] {channel}\n"
+                    f"[yellow]Views:[/yellow] {views}\n\n"
+                    f"{r.short_snippet or '[dim]No description[/dim]'}\n\n"
+                    f"[link={r.url}]Watch on VIDEOS →[/link]",
+                    border_style="bright_red",
+                    padding=(1, 2),
+                    expand=False,
+                )
+            )
+
 
 # ==================== DATA CONVERTERS ====================
 
-def convert_to_search_result(raw_result: dict[str, Any], source: str, result_type: ResultType) -> SearchResult:
+
+def convert_to_search_result(
+    raw_result: dict[str, Any], source: str, result_type: ResultType
+) -> SearchResult:
     """
     Normalize raw dictionary from scrapers into a standardized SearchResult object.
 
@@ -204,17 +212,21 @@ def convert_to_search_result(raw_result: dict[str, Any], source: str, result_typ
         # Handle various URL field names across different APIs
         url=raw_result.get("url") or raw_result.get("wikipedia_url") or raw_result.get("link", ""),
         # Handle various description field names
-        snippet=raw_result.get("snippet") or raw_result.get("body") or raw_result.get("description", ""),
+        snippet=raw_result.get("snippet")
+        or raw_result.get("body")
+        or raw_result.get("description", ""),
         domain=raw_result.get("domain", "") or "",
         source=source,
         result_type=result_type,
         trust_score=raw_result.get("trust_score", 80),
         metadata=raw_result.get("infobox", {}) or {},
-        timestamp=datetime.now()
+        timestamp=datetime.now(),
     )
 
 
-def convert_results_batch(raw_results: list[dict], source: str, result_type: ResultType) -> list[SearchResult]:
+def convert_results_batch(
+    raw_results: list[dict], source: str, result_type: ResultType
+) -> list[SearchResult]:
     """
     Batch convert a list of raw dictionaries to SearchResult objects.
     """
@@ -223,15 +235,18 @@ def convert_results_batch(raw_results: list[dict], source: str, result_type: Res
 
 # ==================== DISPLAY HELPERS ====================
 
+
 def print_banner():
     """Display the application banner with Rich formatting."""
-    console.print(Panel.fit(
-        "[bold cyan]SERI[/bold cyan] - [bold white]Search Engine Retrieval Intelligence[/bold white]\n"
-        "[dim]Trusted Research Engine with Multi-Source Search[/dim]\n\n"
-        "🔍 Google · 🔍 DuckDuckGo · 📚 Wikipedia · [▶︎] VIDEOS",
-        border_style="cyan",
-        padding=(1, 2)
-    ))
+    console.print(
+        Panel.fit(
+            "[bold cyan]SERI[/bold cyan] - [bold white]Search Engine Retrieval Intelligence[/bold white]\n"
+            "[dim]Trusted Research Engine with Multi-Source Search[/dim]\n\n"
+            "🔍 Google · 🔍 DuckDuckGo · 📚 Wikipedia · [▶︎] VIDEOS",
+            border_style="cyan",
+            padding=(1, 2),
+        )
+    )
 
 
 def print_statistics(results: list[SearchResult], query: str, elapsed_time: float):
@@ -259,6 +274,7 @@ def print_statistics(results: list[SearchResult], query: str, elapsed_time: floa
 
 
 # ==================== LEGACY OUTPUT FORMATTERS ====================
+
 
 def print_books_legacy(results: list[dict]):
     """Clean minimalist book formatter for --legacy mode."""
@@ -291,15 +307,13 @@ def print_books_legacy(results: list[dict]):
 
 def print_media_legacy(results: list[dict], media_type: str):
     """Clean minimalist media formatter for images/videos/news in --legacy mode."""
-    icons = {
-        "images": "🖼️",
-        "videos": "[▶︎]",
-        "news": "🗎"
-    }
+    icons = {"images": "🖼️", "videos": "[▶︎]", "news": "🗎"}
     icon = icons.get(media_type.lower(), "🔍")
 
     console.print()
-    console.print(f"[bold white]{icon} {media_type.capitalize()}[/bold white] [dim]({len(results)} results)[/dim]")
+    console.print(
+        f"[bold white]{icon} {media_type.capitalize()}[/bold white] [dim]({len(results)} results)[/dim]"
+    )
     console.print()
 
     for i, r in enumerate(results, 1):
@@ -332,6 +346,7 @@ def print_media_legacy(results: list[dict], media_type: str):
 
 # ==================== CACHE MANAGEMENT COMMANDS ====================
 
+
 def handle_cache_command(args):
     """Execute cache management subcommands (clear, info, vacuum)."""
     manager = CacheManager()
@@ -350,7 +365,7 @@ def handle_cache_command(args):
             size_saved = stats["sqlite_size_before"] - stats["sqlite_size_after"]
             table.add_row(
                 "SQLite Database",
-                f"{stats['rows_deleted']:,} rows deleted, {manager._format_bytes(size_saved)} saved"
+                f"{stats['rows_deleted']:,} rows deleted, {manager._format_bytes(size_saved)} saved",
             )
         else:
             table.add_row("SQLite Database", "[dim]No cache found[/dim]")
@@ -368,7 +383,9 @@ def handle_cache_command(args):
 
         # SQLite Branch
         if info["sqlite"].get("exists", True):
-            sqlite_branch = tree.add(f"[cyan]SQLite Database[/cyan] ({info['sqlite']['size_formatted']})")
+            sqlite_branch = tree.add(
+                f"[cyan]SQLite Database[/cyan] ({info['sqlite']['size_formatted']})"
+            )
             sqlite_branch.add(f"Path: [dim]{info['sqlite']['path']}[/dim]")
             sqlite_branch.add(f"Total rows: {info['sqlite'].get('total_rows', 0):,}")
 
@@ -381,7 +398,9 @@ def handle_cache_command(args):
 
         # Jinja2 Branch
         if info["jinja"].get("exists", True):
-            jinja_branch = tree.add(f"[cyan]Jinja2 Cache[/cyan] ({info['jinja']['size_formatted']})")
+            jinja_branch = tree.add(
+                f"[cyan]Jinja2 Cache[/cyan] ({info['jinja']['size_formatted']})"
+            )
             jinja_branch.add(f"Path: [dim]{info['jinja']['path']}[/dim]")
             jinja_branch.add(f"Files: {info['jinja']['file_count']}")
         else:
@@ -409,12 +428,15 @@ def handle_cache_command(args):
 
         if stats["sqlite_cleared"]:
             size_saved = stats["sqlite_size_before"] - stats["sqlite_size_after"]
-            console.print(f"\n[green]✓ Database optimized! Saved {manager._format_bytes(size_saved)}[/green]")
+            console.print(
+                f"\n[green]✓ Database optimized! Saved {manager._format_bytes(size_saved)}[/green]"
+            )
         else:
             console.print("[yellow]No database found to optimize[/yellow]")
 
 
 # ==================== MAIN CLI ENTRYPOINT ====================
+
 
 def main():
     # 1. Define Arguments
@@ -438,23 +460,23 @@ Examples:
   %(prog)s cache clear   # Clear all caches
   %(prog)s cache info    # Show cache statistics
   %(prog)s cache vacuum  # Optimize database
-        """
+        """,
     )
 
-    subparsers = parser.add_subparsers(dest="command", help='Available commands')
+    subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
     # --- Cache Subparser ---
-    cache_parser = subparsers.add_parser("cache", help='Manage SERI caches')
+    cache_parser = subparsers.add_parser("cache", help="Manage SERI caches")
     cache_parser.add_argument(
-        'cache_action',
-        choices=['clear', 'info', 'vacuum'],
-        help='Cache action: clear (delete all), info (show stats), vacuum (optimize DB)'
+        "cache_action",
+        choices=["clear", "info", "vacuum"],
+        help="Cache action: clear (delete all), info (show stats), vacuum (optimize DB)",
     )
 
     # --- Smart Search Subparser ---
     smart_parser = subparsers.add_parser(
         "smart-search",
-        help="Run SmartSearch orchestrator with optional intent-based auto-detection."
+        help="Run SmartSearch orchestrator with optional intent-based auto-detection.",
     )
     smart_parser.add_argument(
         "query",
@@ -496,40 +518,45 @@ Examples:
         help="Deep crawl top results for full text.",
     )
     smart_parser.add_argument(
-        "-q", "--quiet",
+        "-q",
+        "--quiet",
         action="store_true",
         help="Suppress banner and statistics.",
     )
     smart_parser.add_argument(
-        "-v", "--verbose",
+        "-v",
+        "--verbose",
         action="store_true",
         help="Show debug logs.",
     )
     smart_parser.set_defaults(include_pdfs=None, include_wiki=None, include_youtube=None)
 
     # --- Search Subparser ---
-    search_parser = subparsers.add_parser("search", help='Search for information')
-    search_parser.add_argument("query", nargs='?', help="Search query or URL")
+    search_parser = subparsers.add_parser("search", help="Search for information")
+    search_parser.add_argument("query", nargs="?", help="Search query or URL")
     search_parser.add_argument(
-        "-t", "--type",
+        "-t",
+        "--type",
         choices=["google", "wiki", "wikidata", "VIDEOS", "crawl", "ddg"],
         default="google",
-        help="Search engine/type"
+        help="Search engine/type",
     )
     search_parser.add_argument("-n", "--num", type=int, default=5, help="Number of results")
     search_parser.add_argument(
         "--output",
-        choices=["rich", "json", "jsonl"], #"html"
+        choices=["rich", "json", "jsonl"],  # "html"
         default="rich",
-        help="Output format: rich (terminal), json, jsonl" #html
+        help="Output format: rich (terminal), json, jsonl",  # html
     )
     search_parser.add_argument("--save", type=Path, help="Save results to file")
-    search_parser.add_argument("-q", "--quiet", action="store_true", help="Suppress banner and stats")
+    search_parser.add_argument(
+        "-q", "--quiet", action="store_true", help="Suppress banner and stats"
+    )
     search_parser.add_argument("-v", "--verbose", action="store_true", help="Show debug logs")
     search_parser.add_argument(
         "--legacy",
         action="store_true",
-        help="Use legacy simple text output instead of Rich renderer"
+        help="Use legacy simple text output instead of Rich renderer",
     )
 
     # Engine-specific options
@@ -538,7 +565,7 @@ Examples:
         "--backend",
         choices=["duckduckgo", "google", "brave"],
         default="duckduckgo",
-        help="DuckDuckGo backend"
+        help="DuckDuckGo backend",
     )
     search_parser.add_argument("--books", action="store_true", help="Search books")
     search_parser.add_argument("--images", action="store_true", help="Search images")
@@ -558,22 +585,22 @@ Examples:
         "--category",
         type=str,
         default="auto",
-        help="Wikidata category (person, place, organization, etc.)"
+        help="Wikidata category (person, place, organization, etc.)",
     )
 
     # Versioning
-    parser.add_argument("-v","--version", action="version", version="SERI v0.3.0")
+    parser.add_argument("-v", "--version", action="version", version="SERI v0.3.0")
 
     # 2. Parse Arguments
     args = parser.parse_args()
 
     results: list[SearchResult] = []
     # 3. Command Routing
-    if args.command == 'cache':
+    if args.command == "cache":
         handle_cache_command(args)
         return
 
-    if args.command == 'smart-search':
+    if args.command == "smart-search":
         if not args.query:
             console.print("[red]Error: Search query is required![/red]")
             console.print("\n[yellow]Usage:[/yellow] seri smart-search [OPTIONS] QUERY")
@@ -591,7 +618,7 @@ Examples:
 
         config = SettingsConfig()
 
-        if not args.quiet and not hasattr(args, 'quiet'):
+        if not args.quiet and not hasattr(args, "quiet"):
             print_banner()
 
         start_time = datetime.now()
@@ -601,7 +628,7 @@ Examples:
                 SpinnerColumn(),
                 TextColumn("[bold cyan]{task.description}"),
                 console=console,
-                transient=True
+                transient=True,
             ) as progress:
                 task = progress.add_task("Running SmartSearch...", total=None)
 
@@ -631,16 +658,18 @@ Examples:
                     else:  # "web", "images", "academic"
                         result_type = ResultType.WEB
 
-                    results.append(SearchResult(
-                        title=sr.title,
-                        url=sr.url,
-                        snippet=sr.snippet,
-                        domain=sr.metadata.get("domain", ""),
-                        source=sr.source,
-                        result_type=result_type,
-                        trust_score=sr.trust_score,
-                        metadata={"published_at": sr.metadata.get("published_at", "")},
-                    ))
+                    results.append(
+                        SearchResult(
+                            title=sr.title,
+                            url=sr.url,
+                            snippet=sr.snippet,
+                            domain=sr.metadata.get("domain", ""),
+                            source=sr.source,
+                            result_type=result_type,
+                            trust_score=sr.trust_score,
+                            metadata={"published_at": sr.metadata.get("published_at", "")},
+                        )
+                    )
 
             elapsed_time = (datetime.now() - start_time).total_seconds()
 
@@ -651,20 +680,22 @@ Examples:
 
             # Show intent info if auto-detect was used
             if args.auto_detect:
-                console.print(f"\n[dim]💡 Used auto-detection with {len(smart_results)} results[/dim]")
+                console.print(
+                    f"\n[dim]💡 Used auto-detection with {len(smart_results)} results[/dim]"
+                )
 
         except KeyboardInterrupt:
             console.print("\n[yellow]Search cancelled by user[/yellow]")
             sys.exit(0)
         except Exception as e:
             console.print(f"[red]SmartSearch Error: {e}[/red]")
-            if args.verbose or (hasattr(args, 'verbose') and args.verbose):
+            if args.verbose or (hasattr(args, "verbose") and args.verbose):
                 logger.exception("SmartSearch failed")
             sys.exit(1)
 
         return
 
-    if args.command == 'search':
+    if args.command == "search":
         if not args.query:
             console.print("[red]Error: Search query is required![/red]")
             console.print("\n[yellow]Usage:[/yellow] seri search [OPTIONS] QUERY")
@@ -700,7 +731,7 @@ Examples:
             TextColumn("[bold cyan]{task.description}"),
             console=console,
             transient=True,
-            speed_estimate_period=1000
+            speed_estimate_period=1000,
         ) as progress:
             task = progress.add_task(f"Searching {args.type}...", total=None)
 
@@ -740,10 +771,7 @@ Examples:
                 else:
                     query = f"{args.query} filetype:pdf" if args.pdf_only else args.query
                     raw_results = ddg.search(
-                        query=query,
-                        limit=args.num,
-                        region=args.region,
-                        backend=args.backend
+                        query=query, limit=args.num, region=args.region, backend=args.backend
                     )
                     results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
@@ -757,7 +785,7 @@ Examples:
             # === WIKIPEDIA SEARCH ===
             elif args.type == "wiki":
                 scraper = WikipediaSearch(config=config)
-                raw_results = scraper.search(args.query, limit=args.num)
+                raw_results = scraper.search(SearchData(args.query, max_results=args.num))
                 results = convert_results_batch(raw_results, "wikipedia", ResultType.WIKI)
 
             # === WIKIDATA SEARCH ===
@@ -780,11 +808,13 @@ Examples:
                 scraper = YouTubeSearch(config=config)
 
                 if not scraper.api_key:
-                    console.print("[yellow]VIDEOS API key missing → using DuckDuckGo fallback[/yellow]")
+                    console.print(
+                        "[yellow]VIDEOS API key missing → using DuckDuckGo fallback[/yellow]"
+                    )
                     ddg = DuckDuckGoSearch(config=config)
                     raw_results = ddg.search_videos(args.query, limit=args.num)
                 else:
-                    resp = scraper.search(args.query, max_results=args.num)
+                    resp = scraper.search(SearchData(args.query, max_results=args.num))
                     raw_results = resp.get("items", [])
 
                 results = convert_results_batch(raw_results, "VIDEOS", ResultType.VIDEOS)
@@ -817,7 +847,9 @@ Examples:
     if args.trust:
         results = [r for r in results if r.trust_score >= args.trust]
         if not args.quiet:
-            console.print(f"[dim]Filtered to {len(results)} results with trust ≥ {args.trust}[/dim]")
+            console.print(
+                f"[dim]Filtered to {len(results)} results with trust ≥ {args.trust}[/dim]"
+            )
 
     elapsed_time = (datetime.now() - start_time).total_seconds()
 
@@ -884,7 +916,7 @@ Examples:
     # Crawl top results recursively
     if args.crawl and results:
         web = WebScraper(config=config)
-        urls_to_crawl = [r.url for r in results[:args.num] if r.url.startswith("http")]
+        urls_to_crawl = [r.url for r in results[: args.num] if r.url.startswith("http")]
 
         console.print(f"\n[cyan]Crawling top {len(urls_to_crawl)} result(s)...[/cyan]")
         for url in urls_to_crawl:

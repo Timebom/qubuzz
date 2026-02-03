@@ -32,14 +32,11 @@ from seri_utils.constant import _ONE_MB
 
 logger = logging.getLogger(__name__)
 
+
 class CacheManager:
     """Centralized cache management for SERI with unified .seri_cache directory."""
 
-    def __init__(
-        self,
-        db_path: Path | None = None,
-        cache_root: Path | None = None
-    ):
+    def __init__(self, db_path: Path | None = None, cache_root: Path | None = None):
         """Initialize cache manager.
 
         Args:
@@ -76,7 +73,7 @@ class CacheManager:
             "sqlite_size_before": 0,
             "sqlite_size_after": 0,
             "lru_caches_cleared": 0,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": datetime.now().isoformat(),
         }
 
         # Clear SQLite cache
@@ -107,7 +104,7 @@ class CacheManager:
             "sqlite_cleared": False,
             "sqlite_size_before": 0,
             "sqlite_size_after": 0,
-            "rows_deleted": 0
+            "rows_deleted": 0,
         }
 
         if not self.db_path.exists():
@@ -193,14 +190,16 @@ class CacheManager:
 
             cleared_count = 0
             for func in cached_functions:
-                if hasattr(func, 'cache_clear'):
-                    cache_info = func.cache_info() if hasattr(func, 'cache_info') else None
+                if hasattr(func, "cache_clear"):
+                    cache_info = func.cache_info() if hasattr(func, "cache_info") else None
                     func.cache_clear()
                     cleared_count += 1
 
                     if verbose and cache_info:
-                        logger.info(f" ✓ Cleared cache for '{func.__name__}' "
-                                    f"(hits: {cache_info.hits}, misses: {cache_info.misses})")
+                        logger.info(
+                            f" ✓ Cleared cache for '{func.__name__}' "
+                            f"(hits: {cache_info.hits}, misses: {cache_info.misses})"
+                        )
 
             stats["lru_caches_cleared"] = cleared_count
 
@@ -218,10 +217,7 @@ class CacheManager:
         Returns:
             Dictionary with cache statistics
         """
-        info = {
-            "sqlite": {},
-            "lru": {}
-        }
+        info = {"sqlite": {}, "lru": {}}
 
         # SQLite info
         if self.db_path.exists():
@@ -251,7 +247,6 @@ class CacheManager:
 
         # LRU cache info
         try:
-
             lru_info = {}
             cached_functions = [
                 utils.sanitize_terminal,
@@ -260,13 +255,13 @@ class CacheManager:
             ]
 
             for func in cached_functions:
-                if hasattr(func, 'cache_info'):
+                if hasattr(func, "cache_info"):
                     cache_data = func.cache_info()
                     lru_info[func.__name__] = {
                         "hits": cache_data.hits,
                         "misses": cache_data.misses,
                         "size": cache_data.currsize,
-                        "maxsize": cache_data.maxsize
+                        "maxsize": cache_data.maxsize,
                     }
 
             info["lru"] = lru_info
@@ -279,7 +274,7 @@ class CacheManager:
     @staticmethod
     def _format_bytes(bytes_size: int) -> str:
         """Format bytes to human-readable string."""
-        for unit in ['B', 'KB', 'MB', 'GB']:
+        for unit in ["B", "KB", "MB", "GB"]:
             if bytes_size < _ONE_MB:
                 return f"{bytes_size:.2f} {unit}"
             bytes_size /= _ONE_MB

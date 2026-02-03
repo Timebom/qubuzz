@@ -19,6 +19,7 @@ Shared Utils Layer for Seri:
     - response.py -> formated response for seri
     - utils.py -> shared utils for seri
 """
+
 from . import config, constant, error, models, rate_limit, response, utils
 from .config import (
     SettingsConfig,
@@ -27,6 +28,7 @@ from .config import (
 from .constant import (
     _CONCURRENT_TASKS_NUMBER,
     _ENTITY_COUNT_NUMBER,
+    _EXTRACT_MAX_HTML_TEXT_LIMIT,
     _EXTRACT_TEXT_LIMIT,
     _HIGH_TRUST_SCORE,
     _HIGH_WORD_COUNT,
@@ -72,6 +74,7 @@ __all__ = [
     "_MIN_SNIPPET_NUMBER",
     "_CONCURRENT_TASKS_NUMBER",
     "_ENTITY_COUNT_NUMBER",
+    "_EXTRACT_MAX_HTML_TEXT_LIMIT",
     "_EXTRACT_TEXT_LIMIT",
     "_HIGH_WORD_COUNT",
     "_HTTP_400_BAD_REQUEST_ERROR",
@@ -110,5 +113,5 @@ __all__ = [
     "constant",
     "models",
     "rate_limit",
-    "response"
+    "response",
 ]

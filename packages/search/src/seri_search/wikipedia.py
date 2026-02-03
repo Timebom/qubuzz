@@ -46,6 +46,7 @@ from seri_utils.error import (
     ParsingError,
     ScraperException,
 )
+from seri_utils.models import SearchData
 
 logger = logging.getLogger(__name__)
 
@@ -98,9 +99,7 @@ class WikipediaSearch:
 
     def _check_robots(self) -> None:
         if not can_fetch("https://en.wikipedia.org", user_agent=self.config.user_agent):
-            logger.warning(
-                "Wikipedia blocked by robots.txt – proceeding (API calls are allowed)"
-            )
+            logger.warning("Wikipedia blocked by robots.txt – proceeding (API calls are allowed)")
 
     def _is_cache_valid(self, query: str, **kwargs) -> bool:
         """
@@ -188,12 +187,12 @@ class WikipediaSearch:
             soup = BeautifulSoup(html_text, "html.parser")
             clean_text = soup.get_text(separator=" ", strip=True)
             # Collapse multiple spaces
-            clean_text = re.sub(r'\s+', ' ', clean_text)
+            clean_text = re.sub(r"\s+", " ", clean_text)
             return clean_text.strip()
         except Exception:
             # Fallback: basic regex stripping
-            clean = re.sub(r'<[^>]+>', '', html_text)
-            clean = re.sub(r'\s+', ' ', clean)
+            clean = re.sub(r"<[^>]+>", "", html_text)
+            clean = re.sub(r"\s+", " ", clean)
             return clean.strip()
 
     def _build_search_query(self, category: str, query: str) -> str:
@@ -290,19 +289,16 @@ class WikipediaSearch:
             logger.error(f"Wikipedia API error: {e}")
             raise ScraperException(f"Wikipedia API error: {e}") from e
 
-    def search(
-        self,
-        query: str,
-        category: str = "other",
-        limit: int = 10,
-    ) -> list[dict[str, Any]]:
+    def search(self, search_data: SearchData) -> list[dict[str, Any]]:
         """
         Search Wikipedia with optional category boosting.
 
         Args:
-            query: Search terms (non-empty string).
-            category: One of: books, entertainment, games, history, other.
-            limit: Max results to return (1-50, default 10).
+            search_data: SearchData(
+                query: Search terms (non-empty string).
+                category: One of: books, entertainment, games, history, other.
+                max_results: Max results to return (1-50, default 10).
+            )
 
         Returns:
             List of dicts with keys: title, url, snippet, pageid, category.
@@ -314,35 +310,39 @@ class WikipediaSearch:
 
         Example:
             >>> wiki = WikipediaScraper()
-            >>> results = wiki.search("Python programming", category="other", limit=10)
+            >>> results = wiki.search(SearchData("Python programming", category="other", max_results=10))
             >>> print(f"Found {len(results)} results")
         """
-        if not isinstance(query, str) or not query.strip():
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
-        if not isinstance(limit, int) or limit <= 0 or limit > _MAX_RESULT_LIMIT:
-            raise ValueError("limit must be an integer between 1 and 50")
+        if (
+            not isinstance(search_data.max_results, int)
+            or search_data.max_results <= 0
+            or search_data.max_results > _MAX_RESULT_LIMIT
+        ):
+            raise ValueError("Max Results must be an integer between 1 and 50")
 
-        category = category.lower()
+        category = search_data.category.lower()
         if category not in CATEGORY_PREFIXES:
             logger.warning(f"Unknown category: {category}. Using 'other'.")
             category = "other"
 
         # Build full query with category prefix (for API search)
-        search_query = self._build_search_query(category, query)
+        search_query = self._build_search_query(category, search_data.query)
 
         # Cache parameters (SQLiteManager handles key generation)
         cache_params = {
             "kind": "search",
             "category": category,
-            "limit": limit,
+            "max_results": search_data.max_results,
         }
 
         # Check cache with RAW query (not search_query with prefix)
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] Wikipedia: '{query}'")
+                logger.info(f"[CACHE] Wikipedia: '{search_data.query}'")
                 return cached.get("results", [])
 
         # Build API request parameters
@@ -350,7 +350,7 @@ class WikipediaSearch:
             "action": "query",
             "list": "search",
             "srsearch": search_query,
-            "srlimit": min(limit, 50),
+            "srlimit": min(search_data.max_results, 50),
             "format": "json",
             "utf8": 1,
             "srprop": "snippet|titlesnippet",
@@ -379,10 +379,12 @@ class WikipediaSearch:
             if not search_results:
                 logger.info(f"Wikipedia found no results for: {search_query}")
                 # Cache empty results to avoid repeated API calls
-                self._cache_save(query, {"results": [], "query": search_query}, **cache_params)
+                self._cache_save(
+                    search_data.query, {"results": [], "query": search_query}, **cache_params
+                )
                 return []
 
-            for item in search_results[:limit]:
+            for item in search_results[: search_data.max_results]:
                 title = item.get("title", "")
                 pageid = item.get("pageid")
 
@@ -407,9 +409,11 @@ class WikipediaSearch:
                 )
 
             # Save to cache with RAW query
-            self._cache_save(query, {"results": results, "query": search_query}, **cache_params)
+            self._cache_save(
+                search_data.query, {"results": results, "query": search_query}, **cache_params
+            )
             logger.info(
-                f"Wikipedia [{category}] found {len(results)} results for: '{query}'"
+                f"Wikipedia [{category}] found {len(results)} results for: '{search_data.query}'"
             )
             return results
 
@@ -681,8 +685,7 @@ class WikipediaSearch:
 
     def search_and_crawl(
         self,
-        query: str,
-        category: str = "other",
+        search_data: SearchData,
         scraper: WebScraper | None = None,
         max_crawl: int = 5,
     ) -> list[str]:
@@ -690,8 +693,11 @@ class WikipediaSearch:
         Search + feed URLs to WebScraper.
 
         Args:
-            query: Search terms
-            category: Category for boosting
+            search_data: SearchData(
+                query: Search terms (non-empty string).
+                category: One of: books, entertainment, games, history, other.
+                max_results: Max results to return (1-50, default 10).
+            )
             scraper: WebScraper instance (creates new one if None)
             max_crawl: Maximum URLs to crawl
 
@@ -702,7 +708,13 @@ class WikipediaSearch:
             scraper = WebScraper(self.config)
 
         try:
-            results = self.search(query, category=category, limit=10)
+            results = self.search(
+                SearchData(
+                    query=search_data.query,
+                    category=search_data.category,
+                    max_results=search_data.max_results or 10,
+                )
+            )
         except APIQuotaExceeded as e:
             logger.error(f"Wikipedia API quota exceeded: {e}")
             return []
@@ -711,7 +723,7 @@ class WikipediaSearch:
             return []
 
         if not results:
-            logger.info(f"No Wikipedia results to crawl for query: {query}")
+            logger.info(f"No Wikipedia results to crawl for query: {search_data.query}")
             return []
 
         urls = [r["url"] for r in results[:max_crawl]]

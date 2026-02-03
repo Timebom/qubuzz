@@ -29,10 +29,11 @@ if env_path.exists():
 else:
     logger.warning("No .env file found at expected location: %s", env_path)
 
+
 @dataclass
 class SettingsConfig:
     # project
-    project_name: str = os.getenv("PROJECT_NAME","SERI")
+    project_name: str = os.getenv("PROJECT_NAME", "SERI")
     version: str = os.getenv("VERSION", "0.1.0")
     environment: str = os.getenv("ENVIRONMENT", "development")
     debug: bool = bool(os.getenv("DEBUG", "True"))
@@ -61,7 +62,7 @@ class SettingsConfig:
     respect_robots: bool = os.getenv("RESPECT_ROBOTS", "true").lower() == "true"
 
     batch_write_size: int = int(os.getenv("BATCH_WRITE_SIZE", "50"))
-    max_links_per_page: int = int(os.getenv("MAX_LINKS_PER_PAGE","100"))
+    max_links_per_page: int = int(os.getenv("MAX_LINKS_PER_PAGE", "100"))
     bloom_filter_size: int = int(os.getenv("BLOOM_FILTER_SIZE", "100000"))
     max_response_size: int = int(os.getenv("MAX_RESPONSE_SIZE", "10485760"))
 
@@ -75,8 +76,7 @@ class SettingsConfig:
         str((Path(__file__).parents[4] / ".seri_cache" / "raw").resolve()),
     )
     cache_dir: str = os.getenv(
-        "CACHE_DIR",
-        str((Path(__file__).parents[4] / ".seri_cache").resolve())
+        "CACHE_DIR", str((Path(__file__).parents[4] / ".seri_cache").resolve())
     )
 
     # Filters
@@ -111,9 +111,7 @@ class SettingsConfig:
     # Google Scraper
     google_delay_min: float = float(os.getenv("GOOGLE_DELAY_MIN", "1.0"))
     google_delay_jitter: float = float(os.getenv("GOOGLE_DELAY_JITTER", "2.0"))
-    google_max_results_per_page: int = int(
-        os.getenv("GOOGLE_MAX_RESULTS_PER_PAGE", "10")
-    )
+    google_max_results_per_page: int = int(os.getenv("GOOGLE_MAX_RESULTS_PER_PAGE", "10"))
 
     # Wikipedia
     wikipedia_limit: int = int(os.getenv("WIKIPEDIA_LIMIT", "10"))
@@ -130,13 +128,12 @@ class SettingsConfig:
         os.getenv("WIKIDATA_INCLUDE_PROPERTIES", "false").lower() == "true"
     )
     wikidata_default_properties: list[str] = field(
-        default_factory=lambda: os.getenv(
-            "WIKIDATA_DEFAULT_PROPERTIES", "P50,P577,P136"
-        ).split(",")
+        default_factory=lambda: os.getenv("WIKIDATA_DEFAULT_PROPERTIES", "P50,P577,P136").split(",")
     )
 
     # extra
     default_max_results: int = int(os.getenv("DEFAULT_MAX_RESULTS", "10"))
     default_timeout: int = int(os.getenv("DEFAULT_TIMEOUT", "30"))
+
 
 settings = SettingsConfig()

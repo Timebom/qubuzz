@@ -1,4 +1,5 @@
 """Response formatting utilities for consistent API outputs."""
+
 from typing import Any
 
 from .models import ResultType, SearchResult
@@ -26,16 +27,18 @@ def format_search_results(results: dict[str, Any]) -> list[dict[str, Any]]:
             else:  # "web", "images", "academic"
                 result_type = ResultType.WEB
 
-            formatted.append(SearchResult(
-                title=sr.title,
-                url=sr.url,
-                snippet=sr.snippet,
-                domain=sr.domain or "",
-                source=sr.source,
-                result_type=result_type,
-                trust_score=sr.trust_score,
-                metadata={"domain": sr.domain, "published_at": sr.published_at},
-            ))
+            formatted.append(
+                SearchResult(
+                    title=sr.title,
+                    url=sr.url,
+                    snippet=sr.snippet,
+                    domain=sr.domain or "",
+                    source=sr.source,
+                    result_type=result_type,
+                    trust_score=sr.trust_score,
+                    metadata={"domain": sr.domain, "published_at": sr.published_at},
+                )
+            )
 
     return formatted
 

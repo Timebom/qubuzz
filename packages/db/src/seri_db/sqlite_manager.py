@@ -17,6 +17,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from seri_utils.models import PageData
 from sqlalchemy import Column, Integer, String, Text, create_engine, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
@@ -28,7 +29,7 @@ Base = declarative_base()
 
 
 class UserRequest(Base):
-    __tablename__ = 'user_requests'
+    __tablename__ = "user_requests"
     id = Column(Integer, primary_key=True, autoincrement=True)
     source = Column(String, nullable=False)
     query = Column(String, nullable=False)
@@ -37,7 +38,7 @@ class UserRequest(Base):
 
 
 class CacheKey(Base):
-    __tablename__ = 'cache_keys'
+    __tablename__ = "cache_keys"
     id = Column(Integer, primary_key=True, autoincrement=True)
     cache_key = Column(String, unique=True, nullable=False)
     source = Column(String, nullable=False)
@@ -48,7 +49,7 @@ class CacheKey(Base):
 
 
 class ScrapedPage(Base):
-    __tablename__ = 'scraped_pages'
+    __tablename__ = "scraped_pages"
     id = Column(Integer, primary_key=True, autoincrement=True)
     url = Column(String, unique=True, nullable=False)
     title = Column(String)
@@ -69,20 +70,14 @@ class SQLiteManager:
     """
 
     def __init__(self, db_path: str = "seri_user_data.db"):
-        self.engine = create_engine(f'sqlite:///{db_path}', echo=False)
+        self.engine = create_engine(f"sqlite:///{db_path}", echo=False)
         self.Session = sessionmaker(bind=self.engine)
         Base.metadata.create_all(self.engine)
 
     def _get_session(self) -> Session:
         return self.Session()
 
-    def save_request(
-        self,
-        source: str,
-        query: str,
-        data: str,
-        **kwargs: Any
-    ) -> None:
+    def save_request(self, source: str, query: str, data: str, **kwargs: Any) -> None:
         """Save request with clean query and full params in cache key."""
         session = self._get_session()
         try:
@@ -90,10 +85,7 @@ class SQLiteManager:
 
             # Save clean user request (upsert on source + query)
             request = UserRequest(
-                source=source,
-                query=query,
-                data=data,
-                timestamp=current_timestamp
+                source=source, query=query, data=data, timestamp=current_timestamp
             )
             session.merge(request)
 
@@ -105,7 +97,7 @@ class SQLiteManager:
                 user_query=query,
                 metadata=json.dumps(kwargs) if kwargs else None,
                 created_at=current_timestamp,
-                last_accessed=current_timestamp
+                last_accessed=current_timestamp,
             )
             session.merge(cache_entry)
 
@@ -121,12 +113,7 @@ class SQLiteManager:
         finally:
             session.close()
 
-    def get_request(
-        self,
-        source: str,
-        query: str,
-        **kwargs: Any
-    ) -> str | None:
+    def get_request(self, source: str, query: str, **kwargs: Any) -> str | None:
         """Get cached data using full cache key, update access time."""
         session = self._get_session()
         try:
@@ -145,8 +132,7 @@ class SQLiteManager:
 
             # Get actual data
             stmt = select(UserRequest.data).where(
-                UserRequest.source == source,
-                UserRequest.query == query
+                UserRequest.source == source, UserRequest.query == query
             )
             return session.execute(stmt).scalar()
 
@@ -165,7 +151,7 @@ class SQLiteManager:
         parts.append(f"daily_ts={daily_ts}")
         return "|".join(parts)
 
-    def clear_cache(self, source: str  | None = None) -> int:
+    def clear_cache(self, source: str | None = None) -> int:
         """Clear cache entries, optionally by source."""
         session = self._get_session()
         try:
@@ -193,40 +179,28 @@ class SQLiteManager:
         finally:
             session.close()
 
-    def save_scraped_page(
-        self,
-        url: str,
-        title: str,
-        html_content: str,
-        plain_text: str,
-        markdown_content: str,
-        json_structure: str,
-        content_hash: str,
-        links: str,
-        status_code: int,
-        error_message: str | None = None
-    ) -> None:
+    def save_scraped_page(self, page_data: PageData, error_message: str | None = None) -> None:
         """Save or update scraped page data."""
         session = self._get_session()
         try:
             current_timestamp = int(datetime.now().timestamp())
 
             page = ScrapedPage(
-                url=url,
-                title=title,
-                html_content=html_content,
-                plain_text=plain_text,
-                markdown_content=markdown_content,
-                json_structure=json_structure,
-                content_hash=content_hash,
-                links=links,
+                url=page_data.url,
+                title=page_data.title,
+                html_content=page_data.html_content,
+                plain_text=page_data.plain_text,
+                markdown_content=page_data.markdown_content,
+                json_structure=page_data.json_structure,
+                content_hash=page_data.content_hash,
+                links=page_data.links,
                 timestamp=current_timestamp,
-                status_code=status_code,
-                error_message=error_message
+                status_code=page_data.status_code,
+                error_message=error_message,
             )
             session.merge(page)
             session.commit()
-            logger.debug(f"Saved scraped page: {url}")
+            logger.debug(f"Saved scraped page: {page_data.url}")
 
         except Exception as e:
             session.rollback()
@@ -252,7 +226,7 @@ class SQLiteManager:
                     "links": page.links,
                     "timestamp": page.timestamp,
                     "status_code": page.status_code,
-                    "error_message": page.error_message
+                    "error_message": page.error_message,
                 }
             return None
         except Exception as e:
@@ -287,13 +261,20 @@ class SQLiteManager:
         session = self._get_session()
         try:
             stats = {}
-            stats["user_requests_count"] = session.execute(select(func.count()).select_from(UserRequest)).scalar()
-            stats["cache_keys_count"] = session.execute(select(func.count()).select_from(CacheKey)).scalar()
-            stats["scraped_pages_count"] = session.execute(select(func.count()).select_from(ScrapedPage)).scalar()
+            stats["user_requests_count"] = session.execute(
+                select(func.count()).select_from(UserRequest)
+            ).scalar()
+            stats["cache_keys_count"] = session.execute(
+                select(func.count()).select_from(CacheKey)
+            ).scalar()
+            stats["scraped_pages_count"] = session.execute(
+                select(func.count()).select_from(ScrapedPage)
+            ).scalar()
             # Approximate DB size
             stats["db_size_bytes"] = session.execute(
-                select(func.page_count() * func.page_size())
-                .select_from(func.pragma_page_count(), func.pragma_page_size())
+                select(func.page_count() * func.page_size()).select_from(
+                    func.pragma_page_count(), func.pragma_page_size()
+                )
             ).scalar()
             return stats
         except Exception as e:
@@ -309,4 +290,5 @@ class SQLiteManager:
 
 class DatabaseError(Exception):
     """Raised when database operations fail."""
+
     pass

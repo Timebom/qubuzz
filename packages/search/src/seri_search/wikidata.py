@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 WIKIDATA_SPARQL = "https://query.wikidata.org/sparql"
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 
+
 class WikidataSearch:
     """
     High-performance Wikidata client using SPARQL + wbgetentities/wbgetclaims.
@@ -77,97 +78,88 @@ class WikidataSearch:
 
     CATEGORY_QIDS: dict[str, str] = {
         # Core entertainment
-        "books":                "Q571",          # book
-        "novel":                "Q8261",         # novel (more specific than book)
-        "comic":                "Q1004",         # comic book / graphic novel
-        "manga":                "Q8274",         # manga
-
-        "movies":               "Q11424",        # film
-        "movie":                "Q11424",        # alias
-        "tv_show":              "Q15416",        # television series
-        "tv_series":            "Q15416",        # alias
-        "anime":                "Q1107",         # anime (animated series)
-        "documentary":          "Q93204",        # documentary film
-
-        "games":                "Q7889",         # video game
-        "board_game":           "Q131436",       # board game
-        "card_game":            "Q142714",       # collectible card game
-
-        "music_album":          "Q482994",       # music album
-        "song":                 "Q7366",         # song / single
-        "musician":             "Q639669",       # musician (performer)
-        "band":                 "Q215380",       # musical ensemble / band
-
+        "books": "Q571",  # book
+        "novel": "Q8261",  # novel (more specific than book)
+        "comic": "Q1004",  # comic book / graphic novel
+        "manga": "Q8274",  # manga
+        "movies": "Q11424",  # film
+        "movie": "Q11424",  # alias
+        "tv_show": "Q15416",  # television series
+        "tv_series": "Q15416",  # alias
+        "anime": "Q1107",  # anime (animated series)
+        "documentary": "Q93204",  # documentary film
+        "games": "Q7889",  # video game
+        "board_game": "Q131436",  # board game
+        "card_game": "Q142714",  # collectible card game
+        "music_album": "Q482994",  # music album
+        "song": "Q7366",  # song / single
+        "musician": "Q639669",  # musician (performer)
+        "band": "Q215380",  # musical ensemble / band
         # People & biography
-        "person":               "Q5",            # human (fallback for any person)
-        "actor":                "Q33999",        # actor
-        "director":             "Q3455803",      # film director
-        "writer":               "Q36180",        # writer / author
-        "scientist":            "Q901",          # scientist
-        "politician":           "Q82955",        # politician
-        "athlete":              "Q2066131",      # athlete / sports person
-
+        "person": "Q5",  # human (fallback for any person)
+        "actor": "Q33999",  # actor
+        "director": "Q3455803",  # film director
+        "writer": "Q36180",  # writer / author
+        "scientist": "Q901",  # scientist
+        "politician": "Q82955",  # politician
+        "athlete": "Q2066131",  # athlete / sports person
         # Knowledge domains
-        "history":              "Q309",          # history (discipline)
-        "philosophy":           "Q5891",         # philosophy
-        "science":              "Q336",          # science (broad)
-        "biology":              "Q420",          # biology
-        "chemistry":            "Q2329",         # chemistry
-        "physics":              "Q413",          # physics
-        "mathematics":          "Q395",          # mathematics
-        "technology":           "Q11016",
-
+        "history": "Q309",  # history (discipline)
+        "philosophy": "Q5891",  # philosophy
+        "science": "Q336",  # science (broad)
+        "biology": "Q420",  # biology
+        "chemistry": "Q2329",  # chemistry
+        "physics": "Q413",  # physics
+        "mathematics": "Q395",  # mathematics
+        "technology": "Q11016",
         # Places & geography
-        "country":              "Q6256",         # country
-        "city":                 "Q515",          # city
-        "building":             "Q41176",        # building
-        "museum":               "Q33506",        # museum
-        "university":           "Q3918",         # university
-
+        "country": "Q6256",  # country
+        "city": "Q515",  # city
+        "building": "Q41176",  # building
+        "museum": "Q33506",  # museum
+        "university": "Q3918",  # university
         # Organizations & companies
-        "company":              "Q783794",       # company
-        "software":             "Q7397",         # software
-        "website":              "Q35127",        # website
-        "brand":                "Q431289",       # brand
-
+        "company": "Q783794",  # company
+        "software": "Q7397",  # software
+        "website": "Q35127",  # website
+        "brand": "Q431289",  # brand
         # Fallbacks
-        "entertainment":        "Q17376908",     # broad entertainment
-        "art":                  "Q735",          # work of art
-        "award":                "Q618779",       # award
-        "event":                "Q1656682",      # event (cultural, historical)
-
-        "other":                "",
+        "entertainment": "Q17376908",  # broad entertainment
+        "art": "Q735",  # work of art
+        "award": "Q618779",  # award
+        "event": "Q1656682",  # event (cultural, historical)
+        "other": "",
     }
 
     # MASSIVELY EXPANDED PROPERTY_MAP
     PROPERTY_MAP: dict[str, str] = {
         # Core identifiers
-        "P31":   "instance_of",
-        "P279":  "subclass_of",
+        "P31": "instance_of",
+        "P279": "subclass_of",
         # Naming & basics
         "P1476": "title_original",
-        "P144":  "based_on",
-        "P364":  "original_language",
+        "P144": "based_on",
+        "P364": "original_language",
         # Publishing / Release
-        "P577":  "publication_date",
-        "P291":  "place_of_publication",
-        "P123":  "publisher",
-        "P872":  "printed_by",
-        "P437":  "distribution_format",
+        "P577": "publication_date",
+        "P291": "place_of_publication",
+        "P123": "publisher",
+        "P872": "printed_by",
+        "P437": "distribution_format",
         # Creators & contributors
-        "P50":   "author",
-        "P58":   "screenwriter",
-        "P57":   "director",
-        "P162":  "producer",
-        "P86":   "composer",
-        "P175":  "performer",
-        "P676":  "lyrics_by",
+        "P50": "author",
+        "P58": "screenwriter",
+        "P57": "director",
+        "P162": "producer",
+        "P86": "composer",
+        "P175": "performer",
+        "P676": "lyrics_by",
         "P6338": "colorist",
         # Work details
-        "P136":  "genre",
-        "P921":  "main_subject",
-        "P674":  "characters",
-        "P840":  "narrative_location",
+        "P136": "genre",
+        "P921": "main_subject",
+        "P674": "characters",
+        "P840": "narrative_location",
         "P2408": "set_in_era",
         # Physical / Technical
         "P1104": "number_of_pages",
@@ -175,68 +167,68 @@ class WikidataSearch:
         "P2048": "height",
         "P2049": "width",
         "P2079": "fabrication_method",
-        "P186":  "made_from_material",
+        "P186": "made_from_material",
         # Editions & formats
-        "P629":  "edition_or_translation_of",
-        "P747":  "has_edition_or_translation",
+        "P629": "edition_or_translation_of",
+        "P747": "has_edition_or_translation",
         # Media & links
-        "P18":   "image",
-        "P154":  "logo_image",
-        "P41":   "flag_image",
-        "P94":   "coat_of_arms_image",
-        "P242":  "locator_map_image",
-        "P856":  "official_website",
-        "P953":  "full_work_available_at",
-        "P724":  "internet_archive_id",
+        "P18": "image",
+        "P154": "logo_image",
+        "P41": "flag_image",
+        "P94": "coat_of_arms_image",
+        "P242": "locator_map_image",
+        "P856": "official_website",
+        "P953": "full_work_available_at",
+        "P724": "internet_archive_id",
         "P1082": "population",
         "P2044": "elevation_above_sea_level",
         # Ratings & reception
-        "P444":  "review_score",
-        "P345":  "imdb_id",
+        "P444": "review_score",
+        "P345": "imdb_id",
         "P1258": "rotten_tomatoes_id",
-        "P358":  "metacritic_id",
+        "P358": "metacritic_id",
         "P6949": "goodreads_book_id",
         # Awards & recognition
-        "P166":  "award_received",
+        "P166": "award_received",
         "P1411": "nominated_for",
         "P1686": "for_work",
         # Series & sequencing
-        "P179":  "part_of_the_series",
-        "P490":  "series_ordinal",
+        "P179": "part_of_the_series",
+        "P490": "series_ordinal",
         "P1545": "series_ordinal_str",
         # Duration
         "P2047": "duration_minutes",
-        "P243":  "OCLC_number",
-        "P957":  "ISBN_10",
-        "P958":  "ISBN_13",
-        "P212":  "ISBN_hyphenated",
+        "P243": "OCLC_number",
+        "P957": "ISBN_10",
+        "P958": "ISBN_13",
+        "P212": "ISBN_hyphenated",
         # Music-specific
         "P2207": "spotify_track_id",
         "P2205": "spotify_album_id",
-        "P272":  "musicbrainz_release_id",
-        "P434":  "musicbrainz_artist_id",
+        "P272": "musicbrainz_release_id",
+        "P434": "musicbrainz_artist_id",
         # Games
-        "P400":  "platform",
-        "P178":  "developer",
-        "P404":  "game_mode",
-        "P408":  "game_engine",
+        "P400": "platform",
+        "P178": "developer",
+        "P404": "game_mode",
+        "P408": "game_engine",
         # People-specific
-        "P19":   "place_of_birth",
-        "P20":   "place_of_death",
-        "P27":   "country_of_citizenship",
-        "P106":  "occupation",
-        "P569":  "date_of_birth",
-        "P570":  "date_of_death",
-        "P119":  "place_of_burial",
+        "P19": "place_of_birth",
+        "P20": "place_of_death",
+        "P27": "country_of_citizenship",
+        "P106": "occupation",
+        "P569": "date_of_birth",
+        "P570": "date_of_death",
+        "P119": "place_of_burial",
         # Geography & locations
-        "P625":  "coordinate_location",
-        "P17":   "country",
-        "P36":   "capital",
-        "P37":   "official_language",
-        "P38":   "currency",
+        "P625": "coordinate_location",
+        "P17": "country",
+        "P36": "capital",
+        "P37": "official_language",
+        "P38": "currency",
         # Commons & images
-        "P373":  "commons_category",
-        "P935":  "commons_gallery",
+        "P373": "commons_category",
+        "P935": "commons_gallery",
         # Social Media
         "P2003": "Instagram",
         "P7085": "TikTok",
@@ -364,11 +356,11 @@ class WikidataSearch:
         """
         # Remove or escape dangerous characters
         # Remove curly braces that could break SPARQL syntax
-        sanitized = value.replace('{', '').replace('}', '')
+        sanitized = value.replace("{", "").replace("}", "")
         # Escape double quotes
         sanitized = sanitized.replace('"', '\\"')
         # Remove SPARQL comment markers
-        sanitized = sanitized.replace('#', '')
+        sanitized = sanitized.replace("#", "")
         # Limit length to prevent DoS
         sanitized = sanitized[:200]
         return sanitized
@@ -559,7 +551,7 @@ class WikidataSearch:
             raise ValueError("qid must be a non-empty string")
 
         # Validate QID format
-        if not re.match(r'^Q\d+$', qid):
+        if not re.match(r"^Q\d+$", qid):
             logger.warning(f"Invalid QID format: {qid}")
             return None
 
@@ -710,7 +702,9 @@ class WikidataSearch:
                 img_value = img_claim.get("mainsnak", {}).get("datavalue", {}).get("value")
                 if img_value:
                     safe_title = quote(f"File:{img_value}".replace(" ", "_"))
-                    infobox["image_url"] = f"https://commons.wikimedia.org/wiki/Special:FilePath/{safe_title}"
+                    infobox["image_url"] = (
+                        f"https://commons.wikimedia.org/wiki/Special:FilePath/{safe_title}"
+                    )
             except (IndexError, KeyError, TypeError) as e:
                 logger.debug(f"Failed to extract image for {qid}: {e}")
 

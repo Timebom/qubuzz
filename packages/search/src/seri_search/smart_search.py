@@ -29,7 +29,7 @@ from seri_utils.constant import (
     TIER_3_DOMAINS,
 )
 from seri_utils.error import APIQuotaExceeded
-from seri_utils.models import EngineType, QueryIntent, ResultType, SearchResult
+from seri_utils.models import EngineType, QueryIntent, ResultType, SearchData, SearchResult
 
 from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
 from .google import GoogleSearch, GoogleSearchOperators
@@ -42,13 +42,20 @@ logger = logging.getLogger(__name__)
 
 def calculate_trust_score(domain: str, result_type: ResultType = ResultType.WEB) -> int:
     domain = domain.lower()
-    if any(t1 in domain for t1 in TIER_1_DOMAINS): return 100
-    if any(t2 in domain for t2 in TIER_2_DOMAINS): return 90
-    if any(t3 in domain for t3 in TIER_3_DOMAINS): return 80
-    if result_type in (ResultType.WIKI, ResultType.ACADEMIC): return 85
-    if result_type == ResultType.NEWS: return 75
-    if result_type == ResultType.VIDEOS: return 70
+    if any(t1 in domain for t1 in TIER_1_DOMAINS):
+        return 100
+    if any(t2 in domain for t2 in TIER_2_DOMAINS):
+        return 90
+    if any(t3 in domain for t3 in TIER_3_DOMAINS):
+        return 80
+    if result_type in (ResultType.WIKI, ResultType.ACADEMIC):
+        return 85
+    if result_type == ResultType.NEWS:
+        return 75
+    if result_type == ResultType.VIDEOS:
+        return 70
     return 60
+
 
 class SmartSearch:
     def __init__(self, config: SettingsConfig | None = None):
@@ -78,7 +85,17 @@ class SmartSearch:
                 break
 
         # Temporal detection
-        temporal_keywords = {"recent", "latest", "today", "yesterday", "news", "current", "now", "2024", "2025"}
+        temporal_keywords = {
+            "recent",
+            "latest",
+            "today",
+            "yesterday",
+            "news",
+            "current",
+            "now",
+            "2024",
+            "2025",
+        }
         if any(kw in q_lower for kw in temporal_keywords):
             intent.temporal = "recent"
         elif any(kw in q_lower for kw in ["history", "historical", "past", "ancient"]):
@@ -86,7 +103,13 @@ class SmartSearch:
 
         # Complexity scoring
         word_count = len(words)
-        intent.complexity = "complex" if word_count > _HIGH_WORD_COUNT else "simple" if word_count < _SMALL_WORD_COUNT else "moderate"
+        intent.complexity = (
+            "complex"
+            if word_count > _HIGH_WORD_COUNT
+            else "simple"
+            if word_count < _SMALL_WORD_COUNT
+            else "moderate"
+        )
 
         # Primary type classification
         academic_kw = {"paper", "study", "research", "journal", "doi", "arxiv", "pubmed"}
@@ -110,12 +133,21 @@ class SmartSearch:
             intent.primary_type, intent.confidence = "image", 0.8
 
         # Resource requirements
-        intent.max_results = 30 if intent.complexity == "complex" else 15 if intent.complexity == "moderate" else 10
-        intent.needs_wiki = intent.primary_type in ("person", "general") or intent.question_type in ("who", "what")
+        intent.max_results = (
+            30 if intent.complexity == "complex" else 15 if intent.complexity == "moderate" else 10
+        )
+        intent.needs_wiki = intent.primary_type in (
+            "person",
+            "general",
+        ) or intent.question_type in ("who", "what")
         intent.needs_video = intent.primary_type == "video" or "video" in q_lower
-        intent.needs_images = intent.primary_type == "image" or any(kw in q_lower for kw in image_kw)
+        intent.needs_images = intent.primary_type == "image" or any(
+            kw in q_lower for kw in image_kw
+        )
         intent.needs_crawl = intent.complexity == "complex"
-        intent.crawl_depth = 2 if intent.complexity == "complex" else 1 if intent.complexity == "moderate" else 0
+        intent.crawl_depth = (
+            2 if intent.complexity == "complex" else 1 if intent.complexity == "moderate" else 0
+        )
 
         # Engine preferences
         if intent.primary_type == "academic":
@@ -129,11 +161,15 @@ class SmartSearch:
             intent.prioritize_sources = ["stackoverflow.com", "github.com"]
 
         # Cache strategy
-        intent.cache_ttl_hours = 1 if intent.temporal == "recent" else 168 if intent.temporal == "historical" else 24
+        intent.cache_ttl_hours = (
+            1 if intent.temporal == "recent" else 168 if intent.temporal == "historical" else 24
+        )
 
         return intent
 
-    def _collect_from_engine_sync(self, source: str, results: list[dict[str, Any]], result_type: ResultType) -> list[SearchResult]:
+    def _collect_from_engine_sync(
+        self, source: str, results: list[dict[str, Any]], result_type: ResultType
+    ) -> list[SearchResult]:
         collected = []
         for r in results:
             url = r.get("url", "")
@@ -143,16 +179,18 @@ class SmartSearch:
 
             try:
                 domain = urlparse(url).netloc.lower()
-                collected.append(SearchResult(
-                    title=r.get("title", "")[:200],
-                    url=url,
-                    snippet=r.get("snippet", r.get("description", ""))[:500],
-                    domain=domain,
-                    source=source,
-                    trust_score=calculate_trust_score(domain, result_type),
-                    metadata={"published_at": r.get("published_at")},
-                    result_type=result_type,
-                ))
+                collected.append(
+                    SearchResult(
+                        title=r.get("title", "")[:200],
+                        url=url,
+                        snippet=r.get("snippet", r.get("description", ""))[:500],
+                        domain=domain,
+                        source=source,
+                        trust_score=calculate_trust_score(domain, result_type),
+                        metadata={"published_at": r.get("published_at")},
+                        result_type=result_type,
+                    )
+                )
             except Exception as e:
                 logger.debug(f"Failed to collect result from {source}: {e}")
         return collected
@@ -197,7 +235,9 @@ class SmartSearch:
             List of SearchResult objects
         """
         if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
-            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+            raise ValueError(
+                f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required."
+            )
 
         self._seen_urls.clear()
         self._results_buffer.clear()
@@ -205,8 +245,10 @@ class SmartSearch:
         # Wikipedia search if requested
         if include_wiki:
             try:
-                wiki_results = self.wiki.search(query, limit=3)
-                self._results_buffer.extend(self._collect_from_engine_sync("wikipedia", wiki_results, ResultType.WIKI))
+                wiki_results = self.wiki.search(SearchData(query, max_results=3))
+                self._results_buffer.extend(
+                    self._collect_from_engine_sync("wikipedia", wiki_results, ResultType.WIKI)
+                )
             except Exception as e:
                 logger.warning(f"Wikipedia search failed: {e}")
 
@@ -220,7 +262,9 @@ class SmartSearch:
         if selected_engine == EngineType.GOOGLE:
             try:
                 google_results = self.google.search(query, limit=max_results)
-                self._results_buffer.extend(self._collect_from_engine_sync("google", google_results, ResultType.WEB))
+                self._results_buffer.extend(
+                    self._collect_from_engine_sync("google", google_results, ResultType.WEB)
+                )
                 logger.info(f"Web search using Google: {len(self._results_buffer)} results")
             except APIQuotaExceeded:
                 logger.warning("Google API quota exceeded, falling back to DuckDuckGo")
@@ -232,7 +276,9 @@ class SmartSearch:
         if selected_engine == EngineType.DDG:
             try:
                 ddg_results = self.ddg.search(query, limit=max_results)
-                self._results_buffer.extend(self._collect_from_engine_sync("ddg", ddg_results, ResultType.WEB))
+                self._results_buffer.extend(
+                    self._collect_from_engine_sync("ddg", ddg_results, ResultType.WEB)
+                )
                 logger.info(f"Web search using DuckDuckGo: {len(self._results_buffer)} results")
             except Exception as e:
                 logger.error(f"DuckDuckGo search failed: {e}")
@@ -257,7 +303,9 @@ class SmartSearch:
             List of SearchResult objects with result_type="image"
         """
         if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
-            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+            raise ValueError(
+                f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required."
+            )
 
         self._seen_urls.clear()
         self._results_buffer.clear()
@@ -272,15 +320,17 @@ class SmartSearch:
 
                 try:
                     domain = urlparse(url).netloc.lower()
-                    self._results_buffer.append(SearchResult(
-                        title=img.get("title", "")[:200],
-                        url=url,
-                        snippet=img.get("source", "")[:500],
-                        domain=domain,
-                        source="ddg_images",
-                        trust_score=calculate_trust_score(domain, ResultType.IMAGES),
-                        result_type=ResultType.IMAGES,
-                    ))
+                    self._results_buffer.append(
+                        SearchResult(
+                            title=img.get("title", "")[:200],
+                            url=url,
+                            snippet=img.get("source", "")[:500],
+                            domain=domain,
+                            source="ddg_images",
+                            trust_score=calculate_trust_score(domain, ResultType.IMAGES),
+                            result_type=ResultType.IMAGES,
+                        )
+                    )
                 except Exception as e:
                     logger.debug(f"Failed to parse image result: {e}")
 
@@ -306,7 +356,9 @@ class SmartSearch:
             List of SearchResult objects with result_type="video"
         """
         if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
-            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+            raise ValueError(
+                f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required."
+            )
 
         self._seen_urls.clear()
         self._results_buffer.clear()
@@ -320,8 +372,10 @@ class SmartSearch:
             return []
 
         try:
-            yt_results = self.youtube.search(query, max_results=max_results)
-            self._results_buffer.extend(self._collect_from_engine_sync("youtube", yt_results["items"], ResultType.VIDEOS))
+            yt_results = self.youtube.search(SearchData(query=query, max_results=max_results))
+            self._results_buffer.extend(
+                self._collect_from_engine_sync("youtube", yt_results["items"], ResultType.VIDEOS)
+            )
             logger.info(f"Video search: {len(self._results_buffer)} results")
         except APIQuotaExceeded:
             self._youtube_quota_exhausted = True
@@ -365,10 +419,16 @@ class SmartSearch:
             Each containing a list of SearchResult objects
         """
         if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
-            raise ValueError(f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required.")
+            raise ValueError(
+                f"Query too short. Minimum {_QUERY_MINIMUM_LENGTH_LIMIT} characters required."
+            )
 
         # Analyze query intent
-        intent = self._analyze_query_advanced(query) if auto_detect else QueryIntent(max_results=max_results)
+        intent = (
+            self._analyze_query_advanced(query)
+            if auto_detect
+            else QueryIntent(max_results=max_results)
+        )
         logger.info(f"Smart search query analysis: {intent}")
 
         # Override with explicit flags
@@ -416,8 +476,10 @@ class SmartSearch:
         # 2. Wikipedia Search (if needed and not already included)
         if intent.needs_wiki:
             try:
-                wiki_results = self.wiki.search(query, limit=3)
-                wiki_collected = self._collect_from_engine_sync("wikipedia", wiki_results, ResultType.WIKI)
+                wiki_results = self.wiki.search(SearchData(query=query, max_results=3))
+                wiki_collected = self._collect_from_engine_sync(
+                    "wikipedia", wiki_results, ResultType.WIKI
+                )
                 results["wiki"].extend(wiki_collected)
             except Exception as e:
                 logger.warning(f"Wikipedia search failed in smart_search: {e}")
@@ -440,13 +502,13 @@ class SmartSearch:
 
         # 5. Deep crawl if needed
         if intent.needs_crawl and results["web"]:
-            top_results = results["web"][:min(5, len(results["web"]))]
+            top_results = results["web"][: min(5, len(results["web"]))]
             self._deep_crawl_top_results_sync(top_results)
 
         # Final trimming to ensure balanced results
         results["web"] = results["web"][:max_results]
         results["images"] = results["images"][:max_results]
-        results["videos"] = results["videos"][:min(10, max_results)]
+        results["videos"] = results["videos"][: min(10, max_results)]
         results["wiki"] = results["wiki"][:3]
         results["academic"] = results["academic"][:max_results]
 
@@ -460,33 +522,54 @@ class SmartSearch:
     # Legacy/Specialized Search Methods
     # ============================================================================
 
-    def search_academic(self, query: str, max_results: int = 20, year_min: int | None = None) -> list[SearchResult]:
+    def search_academic(
+        self, query: str, max_results: int = 20, year_min: int | None = None
+    ) -> list[SearchResult]:
         """Academic paper search focused on scholarly sources."""
         self._seen_urls.clear()
         self._results_buffer.clear()
 
-        academic_sites = ["arxiv.org", "scholar.google.com", "pubmed.ncbi.nlm.nih.gov", "researchgate.net"]
+        academic_sites = [
+            "arxiv.org",
+            "scholar.google.com",
+            "pubmed.ncbi.nlm.nih.gov",
+            "researchgate.net",
+        ]
 
         for site in academic_sites:
             try:
-                ops = GoogleSearchOperators(query).site(site).filetype("pdf") if site == "arxiv.org" else GoogleSearchOperators(query).site(site)
+                ops = (
+                    GoogleSearchOperators(query).site(site).filetype("pdf")
+                    if site == "arxiv.org"
+                    else GoogleSearchOperators(query).site(site)
+                )
                 if year_min:
                     ops = ops.after(f"{year_min}-01-01")
                 results = self.google.search_with_operators("", operators=ops, limit=10)
-                self._results_buffer.extend(self._collect_from_engine_sync(f"academic_{site}", results, ResultType.ACADEMIC))
+                self._results_buffer.extend(
+                    self._collect_from_engine_sync(f"academic_{site}", results, ResultType.ACADEMIC)
+                )
             except Exception as e:
                 logger.debug(f"Academic search on {site} failed: {e}")
 
-        return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.metadata.get("published_at", "") or ""), reverse=True)[:max_results]
+        return sorted(
+            self._results_buffer,
+            key=lambda r: (-r.trust_score, r.metadata.get("published_at", "") or ""),
+            reverse=True,
+        )[:max_results]
 
-    def search_news(self, query: str, max_results: int = 20, recent_days: int = 7) -> list[SearchResult]:
+    def search_news(
+        self, query: str, max_results: int = 20, recent_days: int = 7
+    ) -> list[SearchResult]:
         """News-focused search with recency filter."""
         self._seen_urls.clear()
         self._results_buffer.clear()
 
         try:
             news_results = self.ddg.search_news(query, limit=max_results)
-            self._results_buffer.extend(self._collect_from_engine_sync("ddg_news", news_results, ResultType.WEB))
+            self._results_buffer.extend(
+                self._collect_from_engine_sync("ddg_news", news_results, ResultType.WEB)
+            )
         except Exception as e:
             logger.warning(f"DDG news search failed: {e}")
 
@@ -495,13 +578,21 @@ class SmartSearch:
             try:
                 ops = GoogleSearchOperators(query).after(date_after)
                 results = self.google.search_with_operators("", operators=ops, limit=max_results)
-                self._results_buffer.extend(self._collect_from_engine_sync("google_news", results, ResultType.WEB))
+                self._results_buffer.extend(
+                    self._collect_from_engine_sync("google_news", results, ResultType.WEB)
+                )
             except Exception as e:
                 logger.warning(f"Google news search failed: {e}")
 
-        return sorted(self._results_buffer, key=lambda r: (r.metadata.get("published_at") or "", -r.trust_score), reverse=True)[:max_results]
+        return sorted(
+            self._results_buffer,
+            key=lambda r: (r.metadata.get("published_at") or "", -r.trust_score),
+            reverse=True,
+        )[:max_results]
 
-    def search_tech(self, query: str, max_results: int = 20, include_github: bool = True) -> list[SearchResult]:
+    def search_tech(
+        self, query: str, max_results: int = 20, include_github: bool = True
+    ) -> list[SearchResult]:
         """Tech/developer-focused search prioritizing documentation and code repositories."""
         self._seen_urls.clear()
         self._results_buffer.clear()
@@ -514,18 +605,24 @@ class SmartSearch:
             try:
                 ops = GoogleSearchOperators(query).site(site)
                 results = self.google.search_with_operators("", operators=ops, limit=8)
-                self._results_buffer.extend(self._collect_from_engine_sync(f"tech_{site}", results, ResultType.WEB))
+                self._results_buffer.extend(
+                    self._collect_from_engine_sync(f"tech_{site}", results, ResultType.WEB)
+                )
             except Exception as e:
                 logger.debug(f"Tech search on {site} failed: {e}")
 
         try:
             tech_query = DuckDuckGoOperators.quick_tech_search(query)
             results = self.ddg.search(tech_query, limit=max_results)
-            self._results_buffer.extend(self._collect_from_engine_sync("ddg_tech", results, ResultType.WEB))
+            self._results_buffer.extend(
+                self._collect_from_engine_sync("ddg_tech", results, ResultType.WEB)
+            )
         except Exception as e:
             logger.debug(f"DDG tech search failed: {e}")
 
-        return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.title.lower()))[:max_results]
+        return sorted(self._results_buffer, key=lambda r: (-r.trust_score, r.title.lower()))[
+            :max_results
+        ]
 
     # ============================================================================
     # Utility Methods
@@ -562,9 +659,15 @@ class SmartSearch:
             try:
                 text = full_texts.get(r.url, r.snippet)
                 if text:
-                    context.append(f"[{i}] {r.title}\nSource: {r.url} | Trust: {r.trust_score}/100 | Type: {r.result_type}\n{text.strip()}\n")
+                    context.append(
+                        f"[{i}] {r.title}\nSource: {r.url} | Trust: {r.trust_score}/100 | Type: {r.result_type}\n{text.strip()}\n"
+                    )
             except Exception as e:
                 logger.debug(f"Failed to build context for result {i}: {e}")
 
         final = "\n".join(context)
-        return final if len(final) <= max_chars else final[:max_chars] + "\n\n... (truncated for length)"
+        return (
+            final
+            if len(final) <= max_chars
+            else final[:max_chars] + "\n\n... (truncated for length)"
+        )

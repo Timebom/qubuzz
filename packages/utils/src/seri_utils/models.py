@@ -1,6 +1,7 @@
 """
 Helper Models for the reponses and output.
 """
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, StrEnum, auto
@@ -13,6 +14,7 @@ from .constant import _HIGH_TRUST_SCORE, _MIN_SNIPPET_NUMBER
 # Enums
 class ResultType(Enum):
     """Result type categories for efficient grouping."""
+
     WEB = auto()  # auto() is faster than string values
     WIKI = auto()
     VIDEOS = auto()
@@ -25,7 +27,8 @@ class ResultType(Enum):
     @property
     def display_name(self) -> str:
         """Human-readable name."""
-        return self.name.replace('_', ' ').title()
+        return self.name.replace("_", " ").title()
+
 
 class EngineType(Enum):
     GOOGLE = auto()
@@ -37,7 +40,8 @@ class EngineType(Enum):
     @property
     def display_name(self) -> str:
         """Human-readable name."""
-        return self.name.replace('_', ' ').title()
+        return self.name.replace("_", " ").title()
+
 
 class SourceType(StrEnum):
     GOOGLE = "google"
@@ -48,13 +52,14 @@ class SourceType(StrEnum):
     @property
     def display_name(self) -> str:
         """Human-readable name."""
-        return self.name.replace('_', ' ').title()
+        return self.name.replace("_", " ").title()
+
 
 # Data Models
 @dataclass(slots=True, frozen=False)  # slots=True: 20% faster access in 3.13
 class SearchResult:
-    """Unified search result structure across all sources.
-    """
+    """Unified search result structure across all sources."""
+
     title: str
     url: str
     snippet: str
@@ -79,7 +84,7 @@ class SearchResult:
 
         # Lazy timestamp initialization
         if self.timestamp is None:
-            object.__setattr__(self, 'timestamp', datetime.now())
+            object.__setattr__(self, "timestamp", datetime.now())
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization.
@@ -127,5 +132,30 @@ class QueryIntent:
     cache_ttl_hours: int = 24
 
     def __repr__(self):
-        return (f"QueryIntent(type={self.primary_type}, confidence={self.confidence:.2f}, "
-                f"complexity={self.complexity}, question={self.question_type}, max_results={self.max_results})")
+        return (
+            f"QueryIntent(type={self.primary_type}, confidence={self.confidence:.2f}, "
+            f"complexity={self.complexity}, question={self.question_type}, max_results={self.max_results})"
+        )
+
+
+@dataclass
+class PageData:
+    url: str
+    title: str | None = None
+    html_content: str | None = None
+    plain_text: str | None = None
+    markdown_content: str | None = None
+    json_structure: str | None = None
+    content_hash: str | None = None
+    links: str | None = None
+    status_code: int | None = None
+
+
+@dataclass
+class SearchData:
+    query: str
+    category: str = "other"
+    max_results: int = 10
+    region: str = "us-en"
+    page: int | None = 1
+    backend: str | None = "auto"

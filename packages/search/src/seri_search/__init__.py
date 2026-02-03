@@ -34,5 +34,5 @@ __all__ = [
     "WikidataSearch",
     "WikipediaSearch",
     "YouTubeSearch",
-    "SmartSearch"
+    "SmartSearch",
 ]

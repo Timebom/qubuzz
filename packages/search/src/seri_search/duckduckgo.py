@@ -39,6 +39,7 @@ from seri_scraper.robots import can_fetch
 from seri_utils.config import SettingsConfig
 from seri_utils.constant import _MAX_RESULT_LIMIT
 from seri_utils.error import DatabaseError, ScraperException
+from seri_utils.models import SearchData
 
 logger = logging.getLogger(__name__)
 
@@ -151,25 +152,30 @@ class DuckDuckGoOperators:
     @staticmethod
     def quick_privacy_search(query: str) -> str:
         """Quick helper: privacy-focused sources"""
-        return (DuckDuckGoOperators(query)
-                .add_raw(f'({query} site:eff.org) OR ({query} site:privacytools.io) OR ({query} site:torproject.org)')
-                .build())
+        return (
+            DuckDuckGoOperators(query)
+            .add_raw(
+                f"({query} site:eff.org) OR ({query} site:privacytools.io) OR ({query} site:torproject.org)"
+            )
+            .build()
+        )
 
     @staticmethod
     def quick_tech_search(query: str) -> str:
         """Quick helper: tech/dev sources"""
-        return (DuckDuckGoOperators(query)
-                .add_raw(f'({query} site:stackoverflow.com) OR ({query} site:github.com) OR ({query} site:dev.to)')
-                .build())
+        return (
+            DuckDuckGoOperators(query)
+            .add_raw(
+                f"({query} site:stackoverflow.com) OR ({query} site:github.com) OR ({query} site:dev.to)"
+            )
+            .build()
+        )
 
 
 class _DuckDuckGoBase:
     """Shared caching, delays, robots logic"""
 
-    def __init__(
-        self,
-        config: SettingsConfig | None = None
-    ):
+    def __init__(self, config: SettingsConfig | None = None):
         self.config = config or SettingsConfig()
         try:
             self.db = SQLiteManager()
@@ -272,9 +278,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         try:
             # Initialize ddgs with proper parameters for v9.x
             self.ddgs = DDGS(
-                proxy=getattr(config, "proxies", None) if config else None,
-                timeout=20,
-                verify=True
+                proxy=getattr(config, "proxies", None) if config else None, timeout=20, verify=True
             )
         except Exception as e:
             logger.error(f"Failed to initialize DDGS: {e}")
@@ -284,89 +288,98 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         prefix = CATEGORY_PREFIXES.get(category.lower(), "")
         return f"{query} {prefix}".strip() if prefix else query
 
-    def search(
-        self,
-        query: str,
-        category: str = "other",
-        limit: int = 10,
-        region: str = "us-en",
-        backend: str = "duckduckgo",
-    ) -> list[dict[str, Any]]:
+    def search(self, search_data: SearchData) -> list[dict[str, Any]]:
         """
         Main text search with multi-engine backend support.
 
         Args:
-            query: Search query string (non-empty).
-            category: Category for query boosting (books, entertainment, games, history, other).
-            limit: Maximum results (1-30).
-            region: Region code (us-en, uk-en, etc.).
-            backend: Search engine backend (duckduckgo, google, brave, etc.).
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+                region: Region code (us-en, uk-en, etc.).
+                backend: Search engine backend (duckduckgo, google, brave, etc.).
+            )
 
         Returns:
-            List of dicts with keys: title, url, snippet, source.
+            List of dictionaries with web search results: title, url, snippet, source.
 
         Raises:
             ValueError: If query is empty or limit is outside 1-30.
             ScraperException: If the DuckDuckGo API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search_images(search_data)
         """
-        if not isinstance(query, str) or not query.strip():
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
-        if not isinstance(limit, int) or limit <= 0 or limit > _MAX_RESULT_LIMIT-20:
-            raise ValueError("limit must be an integer between 1 and 30")
+        if (
+            not isinstance(search_data.max_results, int)
+            or search_data.max_results <= 0
+            or search_data.max_results > _MAX_RESULT_LIMIT - 20
+        ):
+            raise ValueError("Max Results must be an integer between 1 and 30")
 
         if not self.ddgs:
             logger.error("DDGS not initialized")
             raise ScraperException("DuckDuckGo API not available")
 
-        full_query = self._build_query(query, category)
+        full_query = self._build_query(search_data.query, search_data.category)
 
         # Cache parameters (SQLiteManager handles key generation)
         cache_params = {
             "kind": "search",
-            "category": category,
-            "limit": limit,
-            "region": region,
-            "backend": backend,
+            "category": search_data.category,
+            "max_results": search_data.max_results,
+            "region": search_data.region,
+            "backend": search_data.backend,
         }
 
         # Check cache with RAW query
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] DuckDuckGo: '{query}'")
+                logger.info(f"[CACHE] DuckDuckGo: '{search_data.query}'")
                 return cached.get("results", [])
 
-        limit = max(1, min(limit, 30))
+        limit = max(1, min(search_data.max_results, 30))
 
         # Add delay before request
         self._random_delay()
 
         try:
-            results_raw = list(self.ddgs.text(
-                query=full_query,
-                region=REGIONS.get(region, region),
-                safesearch="moderate",
-                max_results=limit,
-                backend=backend,
-            ))
+            results_raw = list(
+                self.ddgs.text(
+                    query=full_query,
+                    region=REGIONS.get(search_data.region, search_data.region),
+                    safesearch="moderate",
+                    max_results=limit,
+                    backend=search_data.backend,
+                )
+            )
 
             results = []
             for r in results_raw:
                 try:
-                    results.append({
-                        "title": r.get("title", ""),
-                        "url": r.get("href", ""),
-                        "snippet": r.get("body", ""),
-                        "source": "duckduckgo",
-                    })
+                    results.append(
+                        {
+                            "title": r.get("title", ""),
+                            "url": r.get("href", ""),
+                            "snippet": r.get("body", ""),
+                            "source": "duckduckgo",
+                        }
+                    )
                 except (KeyError, TypeError) as e:
                     logger.debug(f"Skipping malformed DDG result: {e}")
                     continue
 
             # Save to cache with RAW query
-            self._cache_save(query, {"results": results, "query": full_query}, **cache_params)
-            logger.info(f"[API] DuckDuckGo: {len(results)} results for: '{query}'")
+            self._cache_save(
+                search_data.query, {"results": results, "query": full_query}, **cache_params
+            )
+            logger.info(f"[API] DuckDuckGo: {len(results)} results for: '{search_data.query}'")
             return results
 
         except Exception as e:
@@ -374,51 +387,61 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
             raise ScraperException(f"DuckDuckGo API search failed: {e}") from e
 
     def search_with_operators(
-        self,
-        base_query: str,
-        operators: DuckDuckGoOperators | None = None,
-        limit: int = 10,
-        category: str = "other",
-        region: str = "us-en",
-        backend: str = "duckduckgo",
+        self, search_data: SearchData, operators: DuckDuckGoOperators | None = None
     ) -> list[dict[str, Any]]:
         """
         Search with advanced DuckDuckGo operators.
 
         Args:
-            base_query: Base search query
+            search_data: SearchData(
+                query: Base search query
+                category: Category for boosting
+                max_results: Max results
+                region: Region code
+                backend: Search backend
+            )
             operators: DuckDuckGoOperators instance with operators applied
-            limit: Max results
-            category: Category for boosting
-            region: Region code
-            backend: Search backend
 
         Returns:
-            List of search results
+            List of dictionaries with web search results: title, url, snippet, source.
 
         Example:
-            ops = DuckDuckGoOperators("privacy").filetype("pdf").site("eff.org")
-            results = api.search_with_operators("", operators=ops)
+            >>> ops = DuckDuckGoOperators("privacy").filetype("pdf").site("eff.org")
+            >>> results = api.search_with_operators(SearchData("privacy"), operators=ops)
         """
-        final_query = operators.build() if operators else base_query
+        final_query = operators.build() if operators else search_data.query
 
         return self.search(
-            query=final_query,
-            limit=limit,
-            category=category,
-            region=region,
-            backend=backend
+            SearchData(
+                query=final_query,
+                max_results=search_data.max_results,
+                category=search_data.category,
+                region=search_data.region,
+                backend=search_data.backend,
+            )
         )
 
-    def search_images(
-        self,
-        query: str,
-        limit: int = 10,
-        region: str = "us-en",
-        backend: str = "duckduckgo"
-    ) -> list[dict[str, Any]]:
-        """Search for images"""
-        if not isinstance(query, str) or not query.strip():
+    def search_images(self, search_data: SearchData) -> list[dict[str, Any]]:
+        """
+        Search for images
+
+        Args:
+            search_data: SearchData(
+                query: Base search query
+                category: Category for boosting
+                max_results: Max results
+                region: Region code
+                backend: Search backend
+            )
+
+        Returns:
+            List of dictionaries with images search results
+
+        Example:
+            >>> search_data = SearchData(query="Jennie Kim Wallpapers", category="images", max_results=10)
+            >>> results = api.search_images(search_data)
+        """
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
         if not self.ddgs:
@@ -427,59 +450,77 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         # Cache parameters
         cache_params = {
             "kind": "images",
-            "limit": limit,
-            "region": region,
-            "backend": backend,
+            "max_results": search_data.max_results,
+            "region": search_data.region,
+            "backend": search_data.backend,
         }
 
         # Check cache with RAW query
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] DuckDuckGo Images: '{query}'")
+                logger.info(f"[CACHE] DuckDuckGo Images: '{search_data.query}'")
                 return cached.get("results", [])
 
         self._random_delay()
 
         try:
-            imgs = list(self.ddgs.images(
-                query=query,
-                region=REGIONS.get(region, region),
-                max_results=limit,
-                backend=backend,
-            ))
+            imgs = list(
+                self.ddgs.images(
+                    query=search_data.query,
+                    region=REGIONS.get(search_data.region, search_data.region),
+                    max_results=search_data.max_results,
+                    backend=search_data.backend,
+                )
+            )
 
             results = []
             for i in imgs:
                 try:
-                    results.append({
-                        "title": i.get("title", ""),
-                        "url": i.get("image", ""),
-                        "thumbnail": i.get("thumbnail", ""),
-                        "source": i.get("source", ""),
-                    })
+                    results.append(
+                        {
+                            "title": i.get("title", ""),
+                            "url": i.get("image", ""),
+                            "thumbnail": i.get("thumbnail", ""),
+                            "source": i.get("source", ""),
+                        }
+                    )
                 except (KeyError, TypeError) as e:
                     logger.debug(f"Skipping malformed image result: {e}")
                     continue
 
             # Save with RAW query
-            self._cache_save(query, {"results": results}, **cache_params)
-            logger.info(f"[API] DuckDuckGo Images: {len(results)} results for: '{query}'")
+            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            logger.info(
+                f"[API] DuckDuckGo Images: {len(results)} results for: '{search_data.query}'"
+            )
             return results
 
         except Exception as e:
             logger.error(f"DDG Images failed: {e}")
             raise ScraperException(f"DuckDuckGo images search failed: {e}") from e
 
-    def search_videos(
-        self,
-        query: str,
-        limit: int = 10,
-        region: str = "us-en",
-        backend: str = "duckduckgo"
-    ) -> list[dict[str, Any]]:
-        """Search for videos"""
-        if not isinstance(query, str) or not query.strip():
+    def search_videos(self, search_data: SearchData) -> list[dict[str, Any]]:
+        """
+        Search for videos
+
+        Args:
+            search_data: SearchData(
+                query: Base search query
+                category: Category for boosting
+                max_results: Max results
+                region: Region code
+                backend: Search backend
+            )
+
+        Returns:
+            List of dictionaries with videos search results
+
+        Example:
+            >>> search_data = SearchData(query="Python Programming", max_results=10)
+            >>> results = api.search_videos(search_data)
+        """
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
         if not self.ddgs:
@@ -488,27 +529,29 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         # Cache parameters
         cache_params = {
             "kind": "videos",
-            "limit": limit,
-            "region": region,
-            "backend": backend,
+            "max_results": search_data.max_results,
+            "region": search_data.region,
+            "backend": search_data.backend,
         }
 
         # Check cache with RAW query
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] DuckDuckGo Videos: '{query}'")
+                logger.info(f"[CACHE] DuckDuckGo Videos: '{search_data.query}'")
                 return cached.get("results", [])
 
         self._random_delay()
 
         try:
-            vids = list(self.ddgs.videos(
-                query=query,
-                region=REGIONS.get(region, region),
-                max_results=limit,
-                backend=backend,
-            ))
+            vids = list(
+                self.ddgs.videos(
+                    query=search_data.query,
+                    region=REGIONS.get(search_data.region, search_data.region),
+                    max_results=search_data.max_results,
+                    backend=search_data.backend,
+                )
+            )
             results = []
 
             for v in vids:
@@ -518,35 +561,51 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     if isinstance(images, dict):
                         thumbnail = images.get("medium", "")
 
-                    results.append({
-                        "title": v.get("title", ""),
-                        "url": v.get("content", ""),
-                        "duration": v.get("duration", ""),
-                        "thumbnail": thumbnail,
-                        "publisher": v.get("publisher", ""),
-                    })
+                    results.append(
+                        {
+                            "title": v.get("title", ""),
+                            "url": v.get("content", ""),
+                            "duration": v.get("duration", ""),
+                            "thumbnail": thumbnail,
+                            "publisher": v.get("publisher", ""),
+                        }
+                    )
                 except (KeyError, TypeError) as e:
                     logger.debug(f"Skipping malformed video result: {e}")
                     continue
 
             # Save with RAW query
-            self._cache_save(query, {"results": results}, **cache_params)
-            logger.info(f"[API] DuckDuckGo Videos: {len(results)} results for: '{query}'")
+            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            logger.info(
+                f"[API] DuckDuckGo Videos: {len(results)} results for: '{search_data.query}'"
+            )
             return results
 
         except Exception as e:
             logger.error(f"DDG Videos failed: {e}")
             raise ScraperException(f"DuckDuckGo videos search failed: {e}") from e
 
-    def search_news(
-        self,
-        query: str,
-        limit: int = 10,
-        region: str = "us-en",
-        backend: str = "duckduckgo"
-    ) -> list[dict[str, Any]]:
-        """Search for news articles"""
-        if not isinstance(query, str) or not query.strip():
+    def search_news(self, search_data: SearchData) -> list[dict[str, Any]]:
+        """
+        Search for news articles
+
+        Args:
+            search_data: SearchData(
+                query: Base search query
+                category: Category for boosting
+                max_results: Max results
+                region: Region code
+                backend: Search backend
+            )
+
+        Returns:
+            List of dictionaries with news search results
+
+        Example:
+            >>> search_data = SearchData(query="Python Programming", max_results=10)
+            >>> results = api.search_news(search_data)
+        """
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
         if not self.ddgs:
@@ -555,116 +614,129 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
         # Cache parameters
         cache_params = {
             "kind": "news",
-            "limit": limit,
-            "region": region,
-            "backend": backend,
+            "max_results": search_data.max_results,
+            "region": search_data.region,
+            "backend": search_data.backend,
         }
 
         # Check cache with RAW query
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] DuckDuckGo News: '{query}'")
+                logger.info(f"[CACHE] DuckDuckGo News: '{search_data.query}'")
                 return cached.get("results", [])
 
         self._random_delay()
 
         try:
-            news = list(self.ddgs.news(
-                query=query,
-                region=REGIONS.get(region, region),
-                max_results=limit,
-                backend=backend,
-            ))
+            news = list(
+                self.ddgs.news(
+                    query=search_data.query,
+                    region=REGIONS.get(search_data.region, search_data.region),
+                    max_results=search_data.max_results,
+                    backend=search_data.backend,
+                )
+            )
             results = []
             for n in news:
                 try:
-                    results.append({
-                        "title": n.get("title", ""),
-                        "url": n.get("url", ""),
-                        "snippet": n.get("body", ""),
-                        "date": n.get("date", ""),
-                        "source": n.get("source", ""),
-                    })
+                    results.append(
+                        {
+                            "title": n.get("title", ""),
+                            "url": n.get("url", ""),
+                            "snippet": n.get("body", ""),
+                            "date": n.get("date", ""),
+                            "source": n.get("source", ""),
+                        }
+                    )
                 except (KeyError, TypeError) as e:
                     logger.debug(f"Skipping malformed news result: {e}")
                     continue
 
             # Save with RAW query
-            self._cache_save(query, {"results": results}, **cache_params)
-            logger.info(f"[API] DuckDuckGo News: {len(results)} results for: '{query}'")
+            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            logger.info(f"[API] DuckDuckGo News: {len(results)} results for: '{search_data.query}'")
             return results
 
         except Exception as e:
             logger.error(f"DDG News failed: {e}")
             raise ScraperException(f"DuckDuckGo news search failed: {e}") from e
 
-    def search_books(
-        self,
-        query: str,
-        page: int = 1,
-        limit: int = 10,
-        backend: str = "auto"
-    ) -> list[dict[str, Any]]:
+    def search_books(self, search_data: SearchData) -> list[dict[str, Any]]:
         """
         Search for books using ddgs 9.x books() method.
 
         Args:
-            query: Book search query (title, author, ISBN, etc.)
-            page: Page number for pagination
-            backend: Search backend (auto, google, etc.)
+            search_data: SearchData(
+                query: Book search query (title, author, ISBN, etc.)
+                page: Page number for pagination
+                backend: Search backend (auto, google, etc.)
+            )
+
+        Returns:
+            List of dictionaries with books search results
+
+        Example:
+            >>> search_data = SearchData(query="Python Programming", max_results=10, page=1, backend="auto")
+            >>> results = api.search_books(search_data)
         """
-        if not isinstance(query, str) or not query.strip():
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
         if not self.ddgs:
             raise ScraperException("DuckDuckGo API not available")
 
-        limit = max(1, min(limit, 10))
+        limit = max(1, min(search_data.max_results, 10))
         # Cache parameters
         cache_params = {
             "kind": "books",
-            "limit": limit,
+            "max_results": limit,
             "region": None,
-            "backend": backend,
+            "backend": search_data.backend,
         }
 
         # Check cache with RAW query
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] DuckDuckGo Books: '{query}'")
+                logger.info(f"[CACHE] DuckDuckGo Books: '{search_data.query}'")
                 return cached.get("results", [])
 
         self._random_delay()
 
         try:
-            books = list(self.ddgs.books(
-                query=query,
-                max_results=limit,
-                page=page,
-                backend=backend
-            ))
+            books = list(
+                self.ddgs.books(
+                    query=search_data.query,
+                    max_results=search_data.max_results,
+                    page=search_data.page,
+                    backend=search_data.backend,
+                )
+            )
 
             results = []
             for b in books:
                 try:
-                    results.append({
-                        "title": b.get("title", ""),
-                        "author": b.get("author", ""),
-                        "publisher": b.get("publisher", ""),
-                        "year": b.get("year", ""),
-                        "isbn": b.get("isbn", ""),
-                        "url": b.get("url", ""),
-                        "info": b.get("info", ""),
-                    })
+                    results.append(
+                        {
+                            "title": b.get("title", ""),
+                            "author": b.get("author", ""),
+                            "publisher": b.get("publisher", ""),
+                            "year": b.get("year", ""),
+                            "isbn": b.get("isbn", ""),
+                            "url": b.get("url", ""),
+                            "info": b.get("info", ""),
+                        }
+                    )
                 except (KeyError, TypeError) as e:
                     logger.debug(f"Skipping malformed book result: {e}")
                     continue
 
             # Save with RAW query
-            self._cache_save(query, {"results": results}, **cache_params)
-            logger.info(f"[API] DuckDuckGo Books: {len(results)} results for: '{query}'")
+            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            logger.info(
+                f"[API] DuckDuckGo Books: {len(results)} results for: '{search_data.query}'"
+            )
             return results
 
         except Exception as e:
@@ -706,14 +778,36 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
 
     def search_enriched(
         self,
-        query: str,
-        category: str = "other",
-        limit: int = 10,
+        search_data: SearchData,
         include_infobox: bool = True,
     ) -> list[dict[str, Any]]:
-        """Search with enriched metadata from page crawls"""
+        """
+        Search with enriched metadata from page crawls
+
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+                region: Region code (us-en, uk-en, etc.).
+                backend: Search engine backend (duckduckgo, google, brave, etc.).
+            )
+
+        Returns:
+            List of dictionaries with web search results: title, url, snippet, source.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search_images(search_data)
+        """
         try:
-            results = self.search(query, category=category, limit=limit)
+            results = self.search(
+                SearchData(
+                    search_data.query,
+                    category=search_data.category,
+                    max_results=search_data.max_results,
+                )
+            )
         except (ScraperException, ValueError) as e:
             logger.error(f"DDG search_enriched failed: {e}")
             return []
@@ -738,17 +832,45 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
 
     def search_and_crawl(
         self,
-        query: str,
-        category: str = "other",
+        search_data: SearchData,
         scraper: WebScraper | None = None,
         max_crawl: int = 5,
     ) -> list[str]:
-        """Search and crawl top results"""
+        """
+        Search and crawl top results
+
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+                region: Region code (us-en, uk-en, etc.).
+                backend: Search engine backend (duckduckgo, google, brave, etc.).
+            )
+
+        Returns:
+            List of dictionaries with web search results: title, url, snippet, source.
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the DuckDuckGo API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search_images(search_data)
+        """
         if scraper is None:
             scraper = WebScraper(self.config)
 
         try:
-            results = self.search(query, category=category, limit=10)
+            results = self.search(
+                SearchData(
+                    search_data.query,
+                    category=search_data.category,
+                    max_results=search_data.max_results or 10,
+                    backend=search_data.backend or "duckduckgo",
+                )
+            )
         except ScraperException as e:
             logger.error(f"DuckDuckGo search_and_crawl failed: {e}")
             return []

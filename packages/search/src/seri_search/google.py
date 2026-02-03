@@ -48,6 +48,7 @@ from seri_utils.error import (
     ParsingError,
     ScraperException,
 )
+from seri_utils.models import SearchData
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,7 @@ HEADERS_POOL: list[dict[str, str]] = [
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/129.0.0.0 Safari/537.36"
         ),
-        "Accept": (
-            "text/html,application/xhtml+xml,application/xml;"
-            "q=0.9,*/*;q=0.8"
-        ),
+        "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
         "Accept-Language": "en-US,en;q=0.9",
         "Accept-Encoding": "gzip, deflate",
         "Connection": "keep-alive",
@@ -82,10 +80,7 @@ HEADERS_POOL: list[dict[str, str]] = [
             "AppleWebKit/605.1.15 (KHTML, like Gecko) "
             "Version/17.0 Safari/605.1.15"
         ),
-        "Accept": (
-            "text/html,application/xhtml+xml,application/xml;"
-            "q=0.9,*/*;q=0.8"
-        ),
+        "Accept": ("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
         "Accept-Language": "en-US,en;q=0.9",
         "Accept-Encoding": "gzip, deflate",
         "Connection": "keep-alive",
@@ -264,11 +259,15 @@ class GoogleSearchOperators:
     @staticmethod
     def quick_academic_search(query: str) -> str:
         """Quick helper: search academic sources"""
-        return (GoogleSearchOperators(query)
-                .site("arxiv.org")
-                .or_terms("", "")  # Clear or
-                .add_raw(f'({query} site:arxiv.org) OR ({query} site:scholar.google.com) OR ({query} site:pubmed.ncbi.nlm.nih.gov)')
-                .build())
+        return (
+            GoogleSearchOperators(query)
+            .site("arxiv.org")
+            .or_terms("", "")  # Clear or
+            .add_raw(
+                f"({query} site:arxiv.org) OR ({query} site:scholar.google.com) OR ({query} site:pubmed.ncbi.nlm.nih.gov)"
+            )
+            .build()
+        )
 
     @staticmethod
     def quick_news_search(query: str, after_date: str | None = None) -> str:
@@ -382,6 +381,7 @@ class _GoogleSearchBase:
         logger.debug(f"Anti-bot delay: {delay:.2f}s")
         time.sleep(delay)
 
+
 # 1. API CLASS – Primary
 class GoogleSearchAPI(_GoogleSearchBase):
     """
@@ -395,73 +395,112 @@ class GoogleSearchAPI(_GoogleSearchBase):
             raise ValueError("GoogleSearchAPI requires google_api_key and google_cx")
         self.session.headers.update({"User-Agent": self.config.user_agent})
 
-    def search(
-        self,
-        query: str,
-        limit: int = 10,
-        category: str = "other",
-    ) -> list[dict[str, Any]]:
+    def search(self, search_data: SearchData) -> list[dict[str, Any]]:
         """
         Public convenience method used by main.py and other callers.
 
-        Uses Custom Search JSON API:
-        GET https://www.googleapis.com/customsearch/v1
-            ?key=API_KEY
-            &cx=CX
-            &q=query
-            &num=1..10
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
+
+        Returns:
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search(search_data)
+
+        NOTE:
+            Uses Custom Search JSON API:
+            GET https://www.googleapis.com/customsearch/v1
+                ?key=API_KEY
+                &cx=CX
+                &q=query
+                &num=1..10
         """
-        if not isinstance(query, str) or not query.strip():
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
-        limit = max(1, min(limit, 10))
-        return self.search_page(query=query, category=category, num=limit)
+        limit = max(1, min(search_data.max_results, 10))
+        return self.search_page(
+            SearchData(query=search_data.query, category=search_data.category, max_results=limit)
+        )
 
     def search_with_operators(
-        self,
-        base_query: str,
-        operators: GoogleSearchOperators | None = None,
-        limit: int = 10,
-        category: str = "other",
+        self, search_data: SearchData, operators: GoogleSearchOperators | None = None
     ) -> list[dict[str, Any]]:
         """
         Search with advanced Google operators.
 
         Args:
-            base_query: Base search query
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
             operators: GoogleSearchOperators instance with operators applied
-            limit: Max results
-            category: Category for boosting
 
         Returns:
-            List of search results
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
 
         Example:
-            ops = GoogleSearchOperators("machine learning").filetype("pdf").site("arxiv.org")
-            results = api.search_with_operators("", operators=ops)
+            ops = GoogleSearchOperators("Python Programming notes").filetype("pdf")
+            results = api.search_with_operators(SearchData("Python Programming notes"), operators=ops)
         """
-        final_query = operators.build() if operators else base_query
+        final_query = operators.build() if operators else search_data.query
 
-        return self.search(query=final_query, limit=limit, category=category)
+        return self.search(
+            SearchData(
+                query=final_query,
+                max_results=search_data.max_results,
+                category=search_data.category,
+            )
+        )
 
-    def search_page(
-        self,
-        query: str,
-        category: str = "other",
-        num: int = 10,
-    ) -> list[dict[str, Any]]:
-        """Execute Google Custom Search API request"""
-        prefix = GOOGLE_CATEGORIES.get(category.lower(), "")
-        full_query = prefix + query
-        num = min(num, 10)
+    def search_page(self, search_data: SearchData) -> list[dict[str, Any]]:
+        """
+        Execute Google Custom Search API request
+
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
+
+        Returns:
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim", max_results=10)
+            >>> results = api.search_page(search_data)
+        """
+        prefix = GOOGLE_CATEGORIES.get(search_data.category.lower(), "")
+        full_query = prefix + search_data.query
+        num = min(search_data.max_results, 10)
 
         # Check cache using RAW query (SQLiteManager handles cache_key generation)
-        cache_params = {"kind": "search", "category": category, "limit": num}
+        cache_params = {"kind": "search", "category": search_data.category, "max_results": num}
 
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] Google API: '{query}'")
+                logger.info(f"[CACHE] Google API: '{search_data.query}'")
                 return cached.get("results", [])
 
         params = {
@@ -497,16 +536,18 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 if not link:
                     continue
 
-                results.append({
-                    "title": i.get("title", ""),
-                    "url": link,
-                    "snippet": i.get("snippet", ""),
-                })
+                results.append(
+                    {
+                        "title": i.get("title", ""),
+                        "url": link,
+                        "snippet": i.get("snippet", ""),
+                    }
+                )
 
             self._cache_save(
-                query, {"results": results, "query": full_query}, **cache_params
+                search_data.query, {"results": results, "query": full_query}, **cache_params
             )
-            logger.info(f"[API] Google: {len(results)} results for '{query}'")
+            logger.info(f"[API] Google: {len(results)} results for '{search_data.query}'")
             return results
 
         except APIQuotaExceeded:
@@ -596,14 +637,40 @@ class GoogleSearchAPI(_GoogleSearchBase):
 
     def search_enriched(
         self,
-        query: str,
-        category: str = "other",
-        limit: int = 10,
+        search_data: SearchData,
         include_infobox: bool = True,
         include_properties: list[str] | None = None,
     ) -> list[dict]:
-        """Search with enriched metadata"""
-        results = self.search_page(query, category, num=limit)
+        """
+        Search with enriched metadata
+
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            ),
+            include_infobox: the snippet of the search
+            include_properties: specific properties of the search (e.g. ['anotations', 'releaseDate'])
+
+        Returns:
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search_enriched(search_data, include_infobox=True)
+        """
+        results = self.search_page(
+            SearchData(
+                query=search_data.query,
+                category=search_data.category,
+                max_results=search_data.max_results,
+            )
+        )
         enriched: list[dict[str, Any]] = []
 
         for r in results:
@@ -626,13 +693,40 @@ class GoogleSearchAPI(_GoogleSearchBase):
 
     def search_and_crawl(
         self,
-        query: str,
-        category: str = "other",
+        search_data: SearchData,
         scraper: WebScraper | None = None,
         max_crawl: int = 5,
     ) -> list[str]:
-        """Search and crawl top results"""
-        results = self.search_page(query, category, num=10)
+        """
+        Search and crawl top results
+
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
+            scraper: instance of WebScraper for scraping if need.
+            max_crawl: no. of links to be followed.
+
+        Returns:
+            List of text of the web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search_and_crawl(search_data, scraper=WebScraper())
+        """
+        results = self.search_page(
+            SearchData(
+                query=search_data.query,
+                category=search_data.category,
+                max_results=search_data.max_results or 10,
+            )
+        )
         urls = [r["url"] for r in results[:max_crawl] if r.get("url")]
         return self._crawl_urls(urls, scraper)
 
@@ -715,11 +809,11 @@ class GoogleSearchScraper(_GoogleSearchBase):
 
                 # Allow alphanumeric, dots, hyphens, underscores, and port numbers
                 # Also handle IPv6 addresses [::1]
-                netloc_without_port = parsed.netloc.split(':')[0]
-                if netloc_without_port.startswith('[') and netloc_without_port.endswith(']'):
+                netloc_without_port = parsed.netloc.split(":")[0]
+                if netloc_without_port.startswith("[") and netloc_without_port.endswith("]"):
                     # IPv6 address
                     return raw_url
-                elif re.match(r'^[\w.-]+$', netloc_without_port):
+                elif re.match(r"^[\w.-]+$", netloc_without_port):
                     return raw_url
                 else:
                     return None
@@ -728,61 +822,107 @@ class GoogleSearchScraper(_GoogleSearchBase):
 
         return None
 
-    def search(
-        self,
-        query: str,
-        limit: int = 10,
-        category: str = "other",
-    ) -> list[dict[str, Any]]:
+    def search(self, search_data: SearchData) -> list[dict[str, Any]]:
         """
         Public convenience method matching GoogleSearchAPI.search.
         Uses HTML scraping instead of the JSON API.
+
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
+
+        Returns:
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search(search_data)
         """
-        if not isinstance(query, str) or not query.strip():
+        if not isinstance(search_data.query, str) or not search_data.query.strip():
             raise ValueError("query must be a non-empty string")
 
-        limit = max(1, min(limit, 10))
-        return self.search_page(query=query, category=category, num=limit)
+        limit = max(1, min(search_data.max_results, 10))
+        return self.search_page(
+            SearchData(query=search_data.query, category=search_data.category, max_results=limit)
+        )
 
     def search_with_operators(
-        self,
-        base_query: str,
-        operators: GoogleSearchOperators | None = None,
-        limit: int = 10,
-        category: str = "other",
+        self, search_data: SearchData, operators: GoogleSearchOperators | None = None
     ) -> list[dict[str, Any]]:
         """
         Search with advanced Google operators (scraper version).
-
         Args:
-            base_query: Base search query
-            operators: GoogleSearchOperators instance
-            limit: Max results
-            category: Category for boosting
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
+            operators: GoogleSearchOperators instance with operators applied
 
         Returns:
-            List of search results
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            ops = GoogleSearchOperators("Python Programming notes").filetype("pdf")
+            results = api.search_with_operators(SearchData("Python Programming notes"), operators=ops)
         """
-        final_query = operators.build() if operators else base_query
+        final_query = operators.build() if operators else search_data.query
 
-        return self.search(query=final_query, limit=limit, category=category)
+        return self.search(
+            SearchData(
+                query=final_query,
+                max_results=search_data.max_results,
+                category=search_data.category,
+            )
+        )
 
-    def search_page(
-        self,
-        query: str,
-        category: str = "other",
-        num: int = 10,
-    ) -> list[dict[str, Any]]:
-        """Execute HTML scraping search"""
-        prefix = GOOGLE_CATEGORIES.get(category.lower(), "")
-        full_query = prefix + query
+    def search_page(self, search_data: SearchData) -> list[dict[str, Any]]:
+        """
+        Searching by scraping HTML pages
 
-        cache_params = {"kind": "search", "category": category, "limit": num}
+        Args:
+            search_data: SearchData(
+                query: Search query string (non-empty).
+                category: Category for query boosting (books, entertainment, games, history, other).
+                max_results: Maximum results (1-30).
+            )
 
-        if self._is_cache_valid(query, **cache_params):
-            cached = self._cache_get(query, **cache_params)
+        Returns:
+            List of dictionaries with web search results
+
+        Raises:
+            ValueError: If query is empty or limit is outside 1-30.
+            ScraperException: If the GoogleSearch API call fails.
+
+        Example:
+            >>> search_data = SearchData(query="Who is Jennie Kim")
+            >>> results = api.search_page(search_data)
+
+        """
+        prefix = GOOGLE_CATEGORIES.get(search_data.category.lower(), "")
+        full_query = prefix + search_data.query
+
+        cache_params = {
+            "kind": "search",
+            "category": search_data.category,
+            "max_results": search_data.max_results,
+        }
+
+        if self._is_cache_valid(search_data.query, **cache_params):
+            cached = self._cache_get(search_data.query, **cache_params)
             if cached:
-                logger.info(f"[CACHE] Google Scraper: '{query}'")
+                logger.info(f"[CACHE] Google Scraper: '{search_data.query}'")
                 return cached.get("results", [])
 
         self.random_delay(
@@ -791,14 +931,14 @@ class GoogleSearchScraper(_GoogleSearchBase):
         )
 
         try:
-            url = self._build_search_url(full_query, num)
+            url = self._build_search_url(full_query, search_data.max_results)
             resp = self.session.get(url, timeout=15)
             resp.raise_for_status()
 
             soup = BeautifulSoup(resp.text, "html.parser")
             results: list[dict[str, Any]] = []
 
-            for g in soup.find_all("div", class_="g")[:num]:
+            for g in soup.find_all("div", class_="g")[: search_data.max_results]:
                 try:
                     a = g.find("a")
                     if not a or not a.get("href"):
@@ -829,9 +969,9 @@ class GoogleSearchScraper(_GoogleSearchBase):
                     continue
 
             self._cache_save(
-                query, {"results": results, "query": full_query}, **cache_params
+                search_data.query, {"results": results, "query": full_query}, **cache_params
             )
-            logger.info(f"[SCRAPE] Google: {len(results)} results for '{query}'")
+            logger.info(f"[SCRAPE] Google: {len(results)} results for '{search_data.query}'")
             return results
 
         except requests.Timeout as e:
