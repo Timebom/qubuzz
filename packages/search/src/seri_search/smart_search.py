@@ -261,7 +261,7 @@ class SmartSearch:
         # Perform search with selected engine
         if selected_engine == EngineType.GOOGLE:
             try:
-                google_results = self.google.search(query, limit=max_results)
+                google_results = self.google.search(SearchData(query, max_results=max_results))
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("google", google_results, ResultType.WEB)
                 )
@@ -275,7 +275,7 @@ class SmartSearch:
 
         if selected_engine == EngineType.DDG:
             try:
-                ddg_results = self.ddg.search(query, limit=max_results)
+                ddg_results = self.ddg.search(SearchData(query, max_results=max_results))
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("ddg", ddg_results, ResultType.WEB)
                 )
@@ -311,7 +311,7 @@ class SmartSearch:
         self._results_buffer.clear()
 
         try:
-            img_results = self.ddg.search_images(query, limit=max_results)
+            img_results = self.ddg.search_images(SearchData(query, max_results=max_results))
             for img in img_results:
                 url = img.get("url", "")
                 if not url or url in self._seen_urls:

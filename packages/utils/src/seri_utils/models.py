@@ -68,6 +68,7 @@ class SearchResult:
     result_type: ResultType
     trust_score: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
+    published_at: str = ""
     timestamp: datetime | None = None
 
     def __post_init__(self):
@@ -99,6 +100,7 @@ class SearchResult:
             "result_type": self.result_type.name.lower(),
             "trust_score": self.trust_score,
             "metadata": self.metadata,
+            "published_at": self.published_at
         }
         if self.timestamp:
             d["timestamp"] = self.timestamp.isoformat()
@@ -125,7 +127,9 @@ class QueryIntent:
     needs_wikidata: bool = False
     needs_crawl: bool = False
     crawl_depth: int = 0
-    optimal_engines: list[EngineType] = [EngineType.GOOGLE, EngineType.DDG]
+    optimal_engines: list[EngineType] = field(
+        default_factory=lambda: [EngineType.GOOGLE, EngineType.DDG]
+    )
     search_strategy: str = "targeted"
     rank_by: list[str] = field(default_factory=lambda: ["trust_score", "date"])
     prioritize_sources: list[str] = field(default_factory=list)

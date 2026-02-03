@@ -46,6 +46,7 @@ from seri_search import (
 from seri_utils import SettingsConfig, utils
 from seri_utils.constant import _MAX_DISPLAY_URL
 from seri_utils.models import ResultType, SearchData, SearchResult
+from seri_utils.response import format_search_results
 
 # ==================== LOGGING & SETUP ====================
 
@@ -537,7 +538,7 @@ Examples:
     search_parser.add_argument(
         "-t",
         "--type",
-        choices=["google", "wiki", "wikidata", "VIDEOS", "crawl", "ddg"],
+        choices=["google", "wiki", "wikidata", "videos", "crawl", "ddg"],
         default="google",
         help="Search engine/type",
     )
@@ -648,28 +649,8 @@ Examples:
                 progress.update(task, completed=True)
 
             # Convert SmartSearch results to CLI SearchResult format
-            for category, category_results in smart_results.items():
-                for sr in category_results:
-                    # Determine result type based on category
-                    if category == "videos":
-                        result_type = ResultType.VIDEOS
-                    elif category == "wiki":
-                        result_type = ResultType.WIKI
-                    else:  # "web", "images", "academic"
-                        result_type = ResultType.WEB
 
-                    results.append(
-                        SearchResult(
-                            title=sr.title,
-                            url=sr.url,
-                            snippet=sr.snippet,
-                            domain=sr.metadata.get("domain", ""),
-                            source=sr.source,
-                            result_type=result_type,
-                            trust_score=sr.trust_score,
-                            metadata={"published_at": sr.metadata.get("published_at", "")},
-                        )
-                    )
+            results = format_search_results(smart_results)
 
             elapsed_time = (datetime.now() - start_time).total_seconds()
 
@@ -741,28 +722,28 @@ Examples:
 
                 # Book Search
                 if args.books:
-                    raw_results = ddg.search_books(args.query, backend="auto")
+                    raw_results = ddg.search_books(SearchData(args.query, backend="auto"))
                     if args.legacy and args.output == "rich":
                         print_books_legacy(raw_results)
                     results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
                 # Image Search
                 elif args.images:
-                    raw_results = ddg.search_images(args.query, limit=args.num, region=args.region)
+                    raw_results = ddg.search_images(SearchData(args.query, max_results=args.num, region=args.region))
                     if args.legacy and args.output == "rich":
                         print_media_legacy(raw_results, "Images")
                     results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
                 # Video Search
                 elif args.videos:
-                    raw_results = ddg.search_videos(args.query, limit=args.num)
+                    raw_results = ddg.search_videos(SearchData(args.query, max_results=args.num))
                     if args.legacy and args.output == "rich":
                         print_media_legacy(raw_results, "Videos")
                     results = convert_results_batch(raw_results, "duckduckgo", ResultType.VIDEOS)
 
                 # News Search
                 elif args.news:
-                    raw_results = ddg.search_news(args.query, limit=args.num, region=args.region)
+                    raw_results = ddg.search_news(SearchData(args.query, max_results=args.num, region=args.region))
                     if args.legacy and args.output == "rich":
                         print_media_legacy(raw_results, "News")
                     results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
@@ -771,7 +752,7 @@ Examples:
                 else:
                     query = f"{args.query} filetype:pdf" if args.pdf_only else args.query
                     raw_results = ddg.search(
-                        query=query, limit=args.num, region=args.region, backend=args.backend
+                        SearchData(query=query, max_results=args.num, region=args.region, backend=args.backend)
                     )
                     results = convert_results_batch(raw_results, "duckduckgo", ResultType.WEB)
 
@@ -779,7 +760,7 @@ Examples:
             elif args.type == "google":
                 query = f"{args.query} filetype:pdf" if args.pdf_only else args.query
                 scraper = GoogleSearch(config=config)
-                raw_results = scraper.search(query, limit=args.num)
+                raw_results = scraper.search(SearchData(query=query, max_results=args.num))
                 results = convert_results_batch(raw_results, "google", ResultType.WEB)
 
             # === WIKIPEDIA SEARCH ===
@@ -812,7 +793,7 @@ Examples:
                         "[yellow]VIDEOS API key missing → using DuckDuckGo fallback[/yellow]"
                     )
                     ddg = DuckDuckGoSearch(config=config)
-                    raw_results = ddg.search_videos(args.query, limit=args.num)
+                    raw_results = ddg.search_videos(SearchData(args.query, max_results=args.num))
                 else:
                     resp = scraper.search(SearchData(args.query, max_results=args.num))
                     raw_results = resp.get("items", [])

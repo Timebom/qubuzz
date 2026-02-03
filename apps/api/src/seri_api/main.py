@@ -12,7 +12,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from seri_utils import settings
 
-from .routers import cache, health, search, wikipedia, youtube
+from seri_api import routers
 
 
 @asynccontextmanager
@@ -63,11 +63,11 @@ def create_app() -> FastAPI:
         )
 
     # Register routers
-    app.include_router(health.router, prefix="/api/v1", tags=["Health"])
-    app.include_router(search.router, prefix="/api/v1", tags=["Search"])
-    app.include_router(cache.router, prefix="/api/v1", tags=["Cache"])
-    app.include_router(wikipedia.router, prefix="/api/v1", tags=["Wikipedia"])
-    app.include_router(youtube.router, prefix="/api/v1", tags=["YouTube"])
+    app.include_router(routers.health.router, prefix="/api/v1", tags=["Health"])
+    app.include_router(routers.search.router, prefix="/api/v1", tags=["Search"])
+    app.include_router(routers.cache.router, prefix="/api/v1", tags=["Cache"])
+    app.include_router(routers.wikipedia.router, prefix="/api/v1", tags=["Wikipedia"])
+    app.include_router(routers.youtube.router, prefix="/api/v1", tags=["YouTube"])
 
     return app
 

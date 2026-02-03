@@ -6,7 +6,7 @@ import time
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from seri_search.smart_search import SmartSearch
-from seri_utils.models import SourceType
+from seri_utils.models import SearchResult, SourceType
 from seri_utils.rate_limit import RateLimiter
 from seri_utils.response import format_search_results
 
@@ -19,7 +19,7 @@ class SearchResponse(BaseModel):
     query: str
     total_results: int
     sources: list[str]
-    results: list[dict]
+    results: list[SearchResult]
     execution_time: float
 
 
@@ -62,7 +62,7 @@ async def search_get(
         return SearchResponse(
             query=q,
             total_results=len(formatted_results),
-            sources=[r.get("source", "unknown") for r in formatted_results],
+            sources=[r.source for r in formatted_results],
             results=formatted_results,
             execution_time=round(execution_time, 3),
         )
