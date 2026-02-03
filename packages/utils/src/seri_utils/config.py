@@ -22,8 +22,12 @@ from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
+root: str = os.getenv(
+    "ROOT_PATH",
+    str((Path(__file__).parents[4]).resolve())
+)
 # Load .env from project root (two levels up from this file)
-env_path = Path(__file__).parents[4] / ".env"
+env_path = Path(f"{root}/.env")
 if env_path.exists():
     load_dotenv(env_path)
 else:
@@ -67,16 +71,16 @@ class SettingsConfig:
     max_response_size: int = int(os.getenv("MAX_RESPONSE_SIZE", "10485760"))
 
     # Storage (make paths relative to project root by default)
-    pages_db_path: str = os.getenv(
+    pages_db_path: str = root+"/"+os.getenv(
         "DATABASE_PATH",
-        str((Path(__file__).parents[4] / "seri_user_data.db").resolve()),
+        "seri_user_data.db",
     )
-    output_dir: str = os.getenv(
+    output_dir: str = root+"/"+os.getenv(
         "OUTPUT_DIR",
-        str((Path(__file__).parents[4] / ".seri_cache" / "raw").resolve()),
+        ".seri_cache/raw",
     )
-    cache_dir: str = os.getenv(
-        "CACHE_DIR", str((Path(__file__).parents[4] / ".seri_cache").resolve())
+    cache_dir: str = root+"/"+os.getenv(
+        "CACHE_DIR", ".seri_cache"
     )
 
     # Filters

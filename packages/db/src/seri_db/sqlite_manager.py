@@ -17,6 +17,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from seri_utils.config import settings
 from seri_utils.models import PageData
 from sqlalchemy import Column, Integer, String, Text, create_engine, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -69,10 +70,13 @@ class SQLiteManager:
     Thread-safe SQLite wrapper with clean user query storage using SQLAlchemy.
     """
 
-    def __init__(self, db_path: str = "seri_user_data.db"):
+    def __init__(self, db_path: str | None = "seri_user_data.db"):
+        db_path = settings.pages_db_path or db_path
+        logger.info(f"Initializing SQLiteManager with path: {db_path}")
         self.engine = create_engine(f"sqlite:///{db_path}", echo=False)
         self.Session = sessionmaker(bind=self.engine)
         Base.metadata.create_all(self.engine)
+        logger.info(f"Database initialized at {db_path}")
 
     def _get_session(self) -> Session:
         return self.Session()
