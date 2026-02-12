@@ -1,0 +1,28 @@
+[project]
+name = "seri-tools"
+version = "0.1.0"
+description = "Tools and programs for seri"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Shvet Saravade", email = "saravadeshvet@gmail.com"}
+]
+
+dependencies = [
+    "sympy >= 1.13.0",
+    "requests >= 2.31.0",
+    "seri_db",
+    "seri_utils"
+]
+
+[tool.uv.sources]
+seri-db = { workspace = true }
+seri-utils = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/seri_tools"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
