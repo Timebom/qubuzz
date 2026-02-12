@@ -68,6 +68,8 @@ def create_app() -> FastAPI:
     app.include_router(routers.cache.router, prefix="/api/v1", tags=["Cache"])
     app.include_router(routers.wikipedia.router, prefix="/api/v1", tags=["Wikipedia"])
     app.include_router(routers.youtube.router, prefix="/api/v1", tags=["YouTube"])
+    app.include_router(routers.dictionary.router, prefix="/api/v1", tags=["Dictionary"])
+    app.include_router(routers.math.router, prefix="/api/v1", tags=["Math"])
 
     return app
 

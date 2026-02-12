@@ -65,12 +65,28 @@ class ScrapedPage(Base):
     error_message = Column(Text)
 
 
+class Dictionary(Base):
+    __tablename__ = "dictionary"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    word = Column(String, unique=True, nullable=False, index=True)
+    phonetics = Column(Text)
+    meanings = Column(Text)
+    nouns = Column(Text)
+    verbs = Column(Text)
+    adjectives = Column(Text)
+    adverbs = Column(Text)
+    other_meanings = Column(Text)
+    source_url = Column(String, nullable=True)
+    license = Column(Text, nullable=True)
+    timestamp = Column(Integer, nullable=False)
+
+
 class SQLiteManager:
     """
     Thread-safe SQLite wrapper with clean user query storage using SQLAlchemy.
     """
 
-    def __init__(self, db_path: str | None = "seri_user_data.db"):
+    def __init__(self, db_path: str | None = None):
         db_path = settings.pages_db_path or db_path
         logger.info(f"Initializing SQLiteManager with path: {db_path}")
         self.engine = create_engine(f"sqlite:///{db_path}", echo=False)
@@ -80,6 +96,10 @@ class SQLiteManager:
 
     def _get_session(self) -> Session:
         return self.Session()
+
+    @staticmethod
+    def safe_load(json_str: str | None) -> list:
+        return json.loads(json_str) if json_str else []
 
     def save_request(self, source: str, query: str, data: str, **kwargs: Any) -> None:
         """Save request with clean query and full params in cache key."""
@@ -239,12 +259,133 @@ class SQLiteManager:
         finally:
             session.close()
 
+    def save_dictionary_entry(
+        self,
+        word: str,
+        phonetics: list[dict] | None = None,
+        meanings: list[dict] | None = None,
+        nouns: list[dict] | None = None,
+        verbs: list[dict] | None = None,
+        adjectives: list[dict] | None = None,
+        adverbs: list[dict] | None = None,
+        other_meanings: list[dict] | None = None,
+        source_url: str | None = None,
+        license_info: dict | None = None,
+    ) -> bool:
+        """
+        Save or update a dictionary entry.
+        Returns True if saved successfully.
+        """
+        session = self._get_session()
+        try:
+            current_timestamp = int(datetime.now().timestamp())
+
+            entry = Dictionary(
+                word=word.lower(),
+                phonetics=json.dumps(phonetics) if phonetics else None,
+                meanings=json.dumps(meanings) if meanings else None,
+                nouns=json.dumps(nouns) if nouns else None,
+                verbs=json.dumps(verbs) if verbs else None,
+                adjectives=json.dumps(adjectives) if adjectives else None,
+                adverbs=json.dumps(adverbs) if adverbs else None,
+                other_meanings=json.dumps(other_meanings) if other_meanings else None,
+                source_url=source_url,
+                license=json.dumps(license_info) if license_info else None,
+                timestamp=current_timestamp,
+            )
+
+            session.merge(entry)
+            session.commit()
+            logger.debug(f"Saved dictionary entry for word: {word}")
+            return True
+
+        except IntegrityError:
+            session.rollback()
+            logger.warning(f"Duplicate or integrity error for word: {word}")
+            return False
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Failed to save dictionary entry '{word}': {e}")
+            raise
+        finally:
+            session.close()
+
+    def get_dictionary_entry(self, word: str) -> dict[str, Any] | None:
+        """
+        Retrieve dictionary entry for a given word.
+        Returns dict with all fields or None if not found.
+        """
+        session = self._get_session()
+        try:
+            stmt = select(Dictionary).where(Dictionary.word == word.lower())
+            entry = session.execute(stmt).scalars().first()
+
+            if not entry:
+                return None
+
+            return {
+                "word": entry.word,
+                "phonetics": self.safe_load(entry.phonetics), #type: ignore
+                "meanings": self.safe_load(entry.meanings), #type: ignore
+                "nouns": self.safe_load(entry.nouns), #type: ignore
+                "verbs": self.safe_load(entry.verbs), #type: ignore
+                "adjectives": self.safe_load(entry.adjectives), #type: ignore
+                "adverbs": self.safe_load(entry.adverbs), #type: ignore
+                "other_meanings": self.safe_load(entry.other_meanings), #type: ignore
+                "source_url": entry.source_url,
+                "license": json.loads(entry.license) if entry.license else None, #type: ignore
+                "timestamp": entry.timestamp,
+            }
+
+        except Exception as e:
+            logger.warning(f"Failed to retrieve dictionary entry '{word}': {e}")
+            return None
+        finally:
+            session.close()
+
+    def dictionary_word_exists(self, word: str) -> bool:
+        """Check if a word already exists in the dictionary table."""
+        session = self._get_session()
+        try:
+            stmt = select(func.count()).select_from(Dictionary).where(Dictionary.word == word.lower())
+            count = session.execute(stmt).scalar()
+            return count > 0 if count else False
+        except Exception:
+            return False
+        finally:
+            session.close()
+
+    def clear_dictionary_cache(self, word: str | None = None) -> int:
+        """
+        Clear dictionary cache entries.
+        If word is provided, only that entry is deleted.
+        Returns number of deleted rows.
+        """
+        session = self._get_session()
+        try:
+            if word:
+                stmt = Dictionary.__table__.delete().where(Dictionary.word == word.lower())
+            else:
+                stmt = Dictionary.__table__.delete()
+
+            deleted = session.execute(stmt).rowcount
+            session.commit()
+            logger.info(f"Cleared {deleted} dictionary entries")
+            return deleted
+
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Failed to clear dictionary cache: {e}")
+            raise
+        finally:
+            session.close()
+
     def page_exists(self, url: str) -> bool:
         session = self._get_session()
         try:
             stmt = select(func.count()).select_from(ScrapedPage).where(ScrapedPage.url == url)
             count = session.execute(stmt).scalar()
-            return count > 0
+            return count > 0 if count else False
         except Exception:
             return False
         finally:
@@ -273,6 +414,9 @@ class SQLiteManager:
             ).scalar()
             stats["scraped_pages_count"] = session.execute(
                 select(func.count()).select_from(ScrapedPage)
+            ).scalar()
+            stats["dictionary_entries_count"] = session.execute(
+                select(func.count()).select_from(Dictionary)
             ).scalar()
             # Approximate DB size
             stats["db_size_bytes"] = session.execute(

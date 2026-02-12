@@ -34,6 +34,10 @@ async def system_status():
                 "wikipedia": True,
                 "duckduckgo": True,
             },
+            "tools": {
+                "dictionary": True,
+                "math_solver": True
+            }
         },
         "timestamp": datetime.now(UTC).isoformat(),
     }

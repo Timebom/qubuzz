@@ -2,6 +2,6 @@
 Routers for the api service
 """
 
-from . import cache, health, search, wikipedia, youtube
+from . import cache, dictionary, health, math, search, wikipedia, youtube
 
-__all__ = ["cache", "health", "search", "wikipedia", "youtube"]
+__all__ = ["cache", "dictionary", "health", "math","search", "wikipedia", "youtube"]
