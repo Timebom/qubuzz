@@ -20,3 +20,7 @@ uv.lock
 
 # Secret Key
 seri-478017-fe71ec974c7f.json
+
+# files to not include
+*.bak
+tests.py
