@@ -683,6 +683,254 @@ class WikipediaSearch:
         except Exception:
             raise
 
+    def get_sections_list(
+            self,
+            title: str | None = None,
+            pageid: int | None = None,
+        ) -> list[dict[str, Any]]:
+            """
+            Get the list of sections in a Wikipedia article.
+
+            Args:
+                title: Page title (e.g., "Python (programming language)")
+                pageid: Page ID (e.g., 23862)
+
+            Returns:
+                List[dict]: Sections with keys: index, level, title, etc.
+
+            Raises:
+                ValueError: If neither title nor pageid provided
+                ScraperException: If API request or parsing fails
+                APIQuotaExceeded: If rate limited
+
+            Example:
+                >>> wiki = WikipediaSearch()
+                >>> sections = wiki.get_sections_list(title="Python (programming language)")
+                >>> print(sections[0]["title"])
+            """
+            query_key = self._get_page_key(title, pageid)
+
+            cache_params = {
+                "kind": "sections_list",
+            }
+
+            if self._is_cache_valid(query_key, **cache_params):
+                cached = self._cache_get(query_key, **cache_params)
+                if cached:
+                    logger.info(f"[CACHE] Wikipedia sections list: '{query_key}'")
+                    return cached.get("sections", [])
+
+            params: dict[str, Any] = {
+                "action": "query",
+                "prop": "sections",
+                "format": "json",
+            }
+
+            if title:
+                params["titles"] = title
+            if pageid:
+                params["pageids"] = pageid
+
+            try:
+                data = self._make_api_request(params)
+
+                pages = data.get("query", {}).get("pages", {})
+                if not pages:
+                    raise ScraperException("No page found in response")
+
+                # Get the first (and only) page
+                page = next(iter(pages.values()))
+                sections = page.get("sections", [])
+
+                if not sections:
+                    logger.info(f"No sections found for: {query_key}")
+
+                self._cache_save(query_key, {"sections": sections}, **cache_params)
+                logger.info(f"Wikipedia sections list fetched for: '{query_key}' ({len(sections)})")
+                return sections
+
+            except Exception:
+                raise
+
+    def get_section(
+        self,
+        title: str | None = None,
+        pageid: int | None = None,
+        section_title: str | None = None,
+        section_index: int | None = None,
+    ) -> str:
+        """
+        Get the plain text content of a specific section in a Wikipedia article.
+
+        Args:
+            title: Page title (e.g., "Python (programming language)")
+            pageid: Page ID (e.g., 23862)
+            section_title: Section title (e.g., "History") - will lookup index if provided
+            section_index: Section index (e.g., 1) - use this or section_title
+
+        Returns:
+            str: Plain text section content
+
+        Raises:
+            ValueError: If neither title/pageid nor section_title/index provided
+            ScraperException: If API request, parsing, or section not found
+            APIQuotaExceeded: If rate limited
+
+        Example:
+            >>> wiki = WikipediaSearch()
+            >>> section = wiki.get_section(title="Python (programming language)", section_title="History")
+            >>> print(section[:100])
+        """
+        if section_title is None and section_index is None:
+            raise ValueError("Either section_title or section_index must be provided")
+
+        query_key = self._get_page_key(title, pageid)
+
+        cache_params = {
+            "kind": "section",
+            "section_title": section_title,
+            "section_index": section_index,
+        }
+
+        if self._is_cache_valid(query_key, **cache_params):
+            cached = self._cache_get(query_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] Wikipedia section: '{query_key}'")
+                return cached.get("section", "")
+
+        # If section_title provided, find index
+        if section_title is not None:
+            sections = self.get_sections_list(title=title, pageid=pageid)
+            found_index = None
+            for sec in sections:
+                if sec.get("line") == section_title or sec.get("title") == section_title:
+                    found_index = int(sec.get("index", -1))
+                    break
+            if found_index is None:
+                raise ScraperException(f"Section '{section_title}' not found in '{query_key}'")
+            section_index = found_index
+
+        # Now fetch the section HTML
+        params = {
+            "action": "parse",
+            "prop": "text",
+            "section": section_index,
+            "format": "json",
+        }
+
+        if title:
+            params["page"] = title
+        else:
+            params["pageid"] = pageid
+
+        try:
+            data = self._make_api_request(params)
+
+            parse_data = data.get("parse", {})
+            if not parse_data:
+                raise ScraperException("No parse data in response")
+
+            html = parse_data.get("text", {}).get("*", "")
+            if not html:
+                logger.info(f"No content in section {section_index} for: {query_key}")
+                return ""
+
+            # Strip HTML to plain text
+            soup = BeautifulSoup(html, "html.parser")
+            plain_text = soup.get_text(separator="\n", strip=True)
+
+            self._cache_save(query_key, {"section": plain_text}, **cache_params)
+            logger.info(f"Wikipedia section fetched for: '{query_key}' (index {section_index})")
+            return plain_text
+
+        except Exception:
+            raise
+
+    def get_infobox(
+        self,
+        title: str | None = None,
+        pageid: int | None = None,
+    ) -> dict[str, str]:
+        """
+        Extract the infobox as a dictionary from a Wikipedia article.
+
+        Args:
+            title: Page title (e.g., "Python (programming language)")
+            pageid: Page ID (e.g., 23862)
+
+        Returns:
+            dict[str, str]: Infobox key-value pairs
+
+        Raises:
+            ValueError: If neither title nor pageid provided
+            ScraperException: If API request, parsing, or no infobox found
+            APIQuotaExceeded: If rate limited
+
+        Example:
+            >>> wiki = WikipediaSearch()
+            >>> infobox = wiki.get_infobox(title="Albert Einstein")
+            >>> print(infobox.get("Born"))
+        """
+        query_key = self._get_page_key(title, pageid)
+
+        cache_params = {
+            "kind": "infobox",
+        }
+
+        if self._is_cache_valid(query_key, **cache_params):
+            cached = self._cache_get(query_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] Wikipedia infobox: '{query_key}'")
+                return cached.get("infobox", {})
+
+        # Fetch the lead section HTML (infobox is usually there)
+        params = {
+            "action": "parse",
+            "prop": "text",
+            "section": 0,
+            "format": "json",
+        }
+
+        if title:
+            params["page"] = title
+        else:
+            params["pageid"] = pageid
+
+        try:
+            data = self._make_api_request(params)
+
+            parse_data = data.get("parse", {})
+            if not parse_data:
+                raise ScraperException("No parse data in response")
+
+            html = parse_data.get("text", {}).get("*", "")
+            if not html:
+                logger.info(f"No lead section content for: {query_key}")
+                return {}
+
+            soup = BeautifulSoup(html, "lxml")
+            infobox = soup.find("table", class_="infobox")
+
+            if not infobox:
+                logger.info(f"No infobox found for: {query_key}")
+                return {}
+
+            data_dict = {}
+            for tr in infobox.find_all("tr"):
+                th = tr.find("th")
+                td = tr.find("td")
+                if th and td:
+                    key = th.get_text(strip=True).replace("\n", " ")
+                    value = td.get_text(strip=True, separator=" ").replace("\n", " ")
+                    data_dict[key] = value
+
+            self._cache_save(query_key, {"infobox": data_dict}, **cache_params)
+            logger.info(f"Wikipedia infobox fetched for: '{query_key}' ({len(data_dict)} fields)")
+            return data_dict
+
+        except Exception:
+            raise
+
     def search_and_crawl(
         self,
         search_data: SearchData,

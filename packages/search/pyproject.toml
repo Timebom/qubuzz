@@ -16,13 +16,15 @@ dependencies = [
     "google-api-python-client >= 2.100.0",
     "seri-scraper",                # workspace reference
     "seri-db",
-    "seri-utils"
+    "seri-utils",
+    "seri-tools"
 ]
 
 [tool.uv.sources]
 seri-scraper = { workspace = true }
 seri-db = { workspace = true }
 seri-utils = { workspace = true }
+seri-tools = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/seri_search"]

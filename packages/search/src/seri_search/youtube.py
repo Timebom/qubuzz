@@ -889,3 +889,83 @@ class YouTubeSearch:
                 )
 
         return enriched
+
+    def search_shorts(self, searchdata: SearchData, pagetoken: str | None = None) -> dict[str, Any]:
+        """Search only for YouTube Shorts (duration < 60 seconds).
+
+        Args:
+            searchdata: SearchData with query, category, maxresults
+            pagetoken: Pagination token
+
+        Returns:
+            Filtered results dict with items, nextPageToken
+        """
+        # First get all video results
+        resp = self.search(searchdata, pagetoken)
+        items = resp.get('items', [])
+
+        # Filter for shorts using duration from contentDetails
+        shorts_items = []
+        for item in items:
+            videoid = item.get('id', {}).get('videoId')
+            if videoid:
+                details = self.get_video_details(videoid, parts=['contentDetails'])
+                duration = details.get('duration', '') if details else ''
+                # Parse PTXmYnZs -> total seconds <60 for shorts
+                if self._is_short_duration(duration):
+                    shorts_items.append(item)
+
+        return {'items': shorts_items, 'nextPageToken': resp.get('nextPageToken')}
+
+    def search_videos(self, searchdata: SearchData, pagetoken: str | None = None) -> dict[str, Any]:
+        """Search only for regular YouTube videos (duration >= 60 seconds, excluding shorts).
+
+        Args:
+            searchdata: SearchData with query, category, maxresults
+            pagetoken: Pagination token
+
+        Returns:
+            Filtered results dict with items, nextPageToken
+        """
+        # First get all video results
+        resp = self.search(searchdata, pagetoken)
+        items = resp.get('items', [])
+
+        # Filter for regular videos (not shorts)
+        video_items = []
+        for item in items:
+            videoid = item.get('id', {}).get('videoId')
+            if videoid:
+                details = self.get_video_details(videoid, parts=['contentDetails'])
+                duration = details.get('duration', '') if details else ''
+                # Parse PTXmYnZs -> total seconds >=60
+                if not self._is_short_duration(duration):
+                    video_items.append(item)
+
+        return {'items': video_items, 'nextPageToken': resp.get('nextPageToken')}
+
+    def _is_short_duration(self, duration: str) -> bool:
+        """Helper: Check if ISO 8601 duration is <60 seconds (Shorts).
+
+        Args:
+            duration: e.g., 'PT1M30S', 'PT45S'
+
+        Returns:
+            True if short (<60s)
+        """
+        import re
+        seconds = 0
+        # Parse PT1H2M30S -> total seconds
+        if 'H' in duration:
+            result = re.search(r'PT(\d+)H', duration)
+            hours = int(result.group(1) if result else 0)
+            seconds += hours * 3600
+        if 'M' in duration:
+            result = re.search(r'(?<!H)(\d+)M', duration)
+            mins = int(result.group(1) if result else 0)
+            seconds += mins * 60
+        if 'S' in duration:
+            result = re.search(r'(\d+)S', duration)
+            secs = int(result.group(1) if result else 0)
+            seconds += secs
+        return seconds < 60 if seconds != 0 else False

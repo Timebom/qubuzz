@@ -19,9 +19,9 @@ Category-aware search (books, entertainment, games, history, other) with structu
 infobox/property enrichment. No direct Wikipedia content fetching - that belongs
 in WikipediaScraper or WebScraper.
 """
-
 import json
 import logging
+import os
 import re
 from datetime import datetime, timedelta
 from typing import Any
@@ -251,6 +251,42 @@ class WikidataSearch:
         except Exception as e:
             raise DatabaseError(f"Failed to initialize database: {e}") from e
         self._check_robots()
+        self.CATEGORY_QIDS = self._load_category_qids() or self.CATEGORY_QIDS
+        self.PROPERTY_MAP = self._load_property_map() or self.PROPERTY_MAP
+
+    def _load_category_qids(self) -> dict[str, str] | None:
+        """Load category QIDs from JSON file if exists, else use hardcoded."""
+        path = self.config.wikidata_categories_file
+        if os.path.exists(path):
+            try:
+                with open(path, 'r') as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    logger.info(f"Loaded category QIDs from {path}")
+                    return data
+                else:
+                    logger.warning(f"Invalid format in {path}, using default categories")
+            except Exception as e:
+                logger.warning(f"Failed to load {path}: {e}, using default categories")
+        else:
+            logger.info("No category JSON file found, using hardcoded categories")
+
+    def _load_property_map(self) -> dict[str, str] | None:
+        """Load property map from JSON file if exists, else use hardcoded."""
+        path = self.config.wikidata_properties_file
+        if os.path.exists(path):
+            try:
+                with open(path, 'r') as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    logger.info(f"Loaded property map from {path}")
+                    return data
+                else:
+                    logger.warning(f"Invalid format in {path}, using default property map")
+            except Exception as e:
+                logger.warning(f"Failed to load {path}: {e}, using default property map")
+        else:
+            logger.info("No property JSON file found, using hardcoded property map")
 
     def _check_robots(self) -> None:
         """Check robots.txt compliance"""

@@ -34,6 +34,7 @@ import requests
 from bs4 import BeautifulSoup
 from seri_db import SQLiteManager
 from seri_scraper.core import WebScraper
+from seri_scraper.http_utils import get_with_curl
 from seri_scraper.robots import can_fetch
 from seri_utils.config import SettingsConfig
 from seri_utils.constant import (
@@ -932,10 +933,9 @@ class GoogleSearchScraper(_GoogleSearchBase):
 
         try:
             url = self._build_search_url(full_query, search_data.max_results)
-            resp = self.session.get(url, timeout=15)
-            resp.raise_for_status()
+            resp = get_with_curl(url, config=self.config, timeout=15)
 
-            soup = BeautifulSoup(resp.text, "html.parser")
+            soup = BeautifulSoup(resp.text, "lxml")
             results: list[dict[str, Any]] = []
 
             for g in soup.find_all("div", class_="g")[: search_data.max_results]:
@@ -945,8 +945,8 @@ class GoogleSearchScraper(_GoogleSearchBase):
                         continue
 
                     raw = a["href"]
-                    clean = self._clean_google_url(raw_url=raw)
-                    if not clean:
+                    clean_url = self._clean_google_url(raw_url=raw)
+                    if not clean_url:
                         continue
 
                     title_tag = a.find("h3")
@@ -960,7 +960,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
                     results.append(
                         {
                             "title": title,
-                            "url": clean,
+                            "url": clean_url,
                             "snippet": snippet,
                         }
                     )

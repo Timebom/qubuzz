@@ -13,11 +13,13 @@
 # limitations under the License.
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
 from seri_scraper.core import WebScraper
+from seri_tools import DictionarySearch, MathSolver
 from seri_utils.config import SettingsConfig
 from seri_utils.constant import (
     _ENTITY_COUNT_NUMBER,
@@ -29,13 +31,34 @@ from seri_utils.constant import (
     TIER_3_DOMAINS,
 )
 from seri_utils.error import APIQuotaExceeded
-from seri_utils.models import EngineType, QueryIntent, ResultType, SearchData, SearchResult
+from seri_utils.models import (
+    EngineType,
+    QueryIntent,
+    ResultType,
+    SearchData,
+    SearchResult,
+)
 
 from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
+from .fastrank import FastRanker
 from .google import GoogleSearch, GoogleSearchOperators
 from .wikidata import WikidataSearch
 from .wikipedia import WikipediaSearch
 from .youtube import YouTubeSearch
+
+# Pre-compiled patterns (Global scope for speed)
+# QUESTION_PATTERNS = {
+#     'who': re.compile(r'\b(who|who is|who was|who are|biography|profile|founder|ceo|author)\b', re.IGNORECASE),
+#     'what': re.compile(r'\b(what|what is|what are|what does|define|meaning|definition)\b', re.IGNORECASE),
+#     'where': re.compile(r'\b(where|where is|where was|location|located|address|coordinates)\b', re.IGNORECASE),
+#     'when': re.compile(r'\b(when|when was|when did|date|year|timeline)\b', re.IGNORECASE),
+#     'why': re.compile(r'\b(why|why does|reason|cause|purpose)\b', re.IGNORECASE),
+#     'how': re.compile(r'\b(how|how to|how does|how is|tutorial|guide|steps)\b', re.IGNORECASE),
+# }
+
+# PROPER_NOUN_PATTERN = re.compile(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b')
+CURRENT_YEAR = datetime.now().year
+RECENT_YEARS = {str(CURRENT_YEAR), str(CURRENT_YEAR + 1), str(CURRENT_YEAR - 1)}
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +85,8 @@ class SmartSearch:
         self.config = config or SettingsConfig()
         self.google = GoogleSearch(self.config)
         self.ddg = DuckDuckGoSearch(self.config)
+        self.dictionary = DictionarySearch(self.config)
+        self.math_solver = MathSolver()
         self.wiki = WikipediaSearch(self.config)
         self.wikidata = WikidataSearch(self.config)
         self.youtube = YouTubeSearch(config=self.config) if self.config.youtube_api_key else None
@@ -69,6 +94,49 @@ class SmartSearch:
         self._seen_urls = set()
         self._results_buffer: list[SearchResult] = []
         self._youtube_quota_exhausted = False
+
+    def _classify_query_type(self, query: str) -> str:
+        """
+        Returns:
+            "dictionary", "math", "word_problem", "search", "mixed"
+        """
+        q = query.lower().strip()
+
+        # Dictionary signals (strong)
+        if (
+            len(q.split()) <= 3
+            and (
+                "define" in q
+                or "meaning of" in q
+                or "what is" in q
+                or "what does" in q
+                or q.startswith(("who is ", "what is ", "define "))
+                or "pronunciation" in q
+                or "spell" in q
+            )
+        ):
+            # Very likely single-word or short-phrase definition
+            words = q.split()
+            if len(words) == 1 or (len(words) == 2 and words[0] in {"define", "meaning"}):
+                return "dictionary"
+
+        # Math / calculation signals
+        math_indicators = {
+            "calculate", "solve", "find", "how much", "how many", "what is",
+            "equals", "sum", "difference", "product", "quotient", "times",
+            "divided by", "plus", "minus", "integral", "derivative", "∫", "d/d"
+        }
+        has_math_word = any(word in q for word in math_indicators)
+        has_numbers = bool(re.search(r'\d', q))
+        has_operators = bool(re.search(r'[+\-*/=]', q))
+
+        if has_numbers and (has_math_word or has_operators):
+            if "=" in q or "find" in q or "solve" in q or "what" in q:
+                return "word_problem" if len(q.split()) > 6 else "math"
+            return "math"
+
+        # Default to normal search
+        return "search"
 
     def _analyze_query_advanced(self, query: str) -> QueryIntent:
         intent, q = QueryIntent(), query.strip()
@@ -93,10 +161,8 @@ class SmartSearch:
             "news",
             "current",
             "now",
-            "2024",
-            "2025",
         }
-        if any(kw in q_lower for kw in temporal_keywords):
+        if any(kw in q_lower for kw in (RECENT_YEARS | temporal_keywords)):
             intent.temporal = "recent"
         elif any(kw in q_lower for kw in ["history", "historical", "past", "ancient"]):
             intent.temporal = "historical"
@@ -166,6 +232,103 @@ class SmartSearch:
         )
 
         return intent
+    # def _analyze_query_advanced(self, query: str) -> QueryIntent:
+    #     intent = QueryIntent()
+    #     q_raw = query.strip()
+    #     if not q_raw:
+    #         return intent
+
+    #     # Fast path: minimal normalization only when necessary
+    #     if q_raw.islower() or q_raw.isupper():
+    #         words_raw = q_raw.split()
+    #         q_norm = " ".join(w.capitalize() if w.lower() not in STOP_WORDS else w for w in words_raw)
+    #     else:
+    #         q_norm = q_raw
+
+    #     q_lower = q_norm.lower()
+    #     words = q_norm.split()
+    #     word_set = set(words)  # one-time set creation for fast lookups
+
+    #     # 1. Question Type
+    #     for qtype, pattern in QUESTION_PATTERNS.items():
+    #         if pattern.search(q_norm):
+    #             intent.question_type = qtype
+    #             if q_lower.startswith(qtype):
+    #                 intent.confidence += 0.2
+    #             break
+
+    #     # 2. Entity Extraction
+    #     candidates = PROPER_NOUN_PATTERN.findall(q_norm)
+    #     filtered_entities = [
+    #         ent for ent in candidates
+    #         if ent.lower() not in STOP_WORDS and ent.lower() not in {'who', 'what', 'where', 'when', 'why', 'how'}
+    #     ]
+
+    #     if not filtered_entities and len(words) > 1:
+    #         meaningful = [w for w in words[1:] if len(w) > 2 and w.lower() not in STOP_WORDS]
+    #         if meaningful:
+    #             filtered_entities = [meaningful[-1]]
+
+    #     intent.entities = filtered_entities[:_ENTITY_COUNT_NUMBER]
+
+    #     # 3. Type & Engine Routing
+    #     if intent.question_type == 'who':
+    #         intent.primary_type = 'person'
+    #         intent.optimal_engines = [EngineType.WIKIPEDIA, EngineType.GOOGLE]
+    #         intent.max_results = 8
+    #         intent.needs_wiki = True
+    #     elif intent.question_type == 'where':
+    #         intent.primary_type = 'location'
+    #         intent.optimal_engines = [EngineType.GOOGLE, EngineType.DDG]
+    #         intent.rank_by = ['trust_score']
+    #     elif (not intent.question_type or intent.question_type == 'what') and intent.entities:
+    #         intent.primary_type = 'entity'
+    #         intent.needs_wiki = True
+    #         intent.max_results = 12
+
+    #     # 4. Temporal (fast set intersection)
+    #     if word_set & (RECENT_YEARS | {"latest", "recent", "current", "now", "today", "news"}):
+    #         intent.temporal = "recent"
+    #     elif word_set & {"history", "historical", "past", "ancient", "origin", "born", "died"}:
+    #         intent.temporal = "historical"
+
+    #     # 5. Specificity & Complexity
+    #     word_count = len(words)
+    #     entity_count = len(intent.entities)
+    #     has_question = bool(intent.question_type)
+
+    #     if entity_count >= 2 or (word_count <= 7 and has_question):
+    #         intent.specificity = "high"
+    #     elif entity_count >= 1 or (word_count <= 12 and has_question):
+    #         intent.specificity = "medium"
+    #     else:
+    #         intent.specificity = "low"
+
+    #     if word_count > _HIGH_WORD_COUNT or entity_count >= 3:
+    #         intent.complexity = "complex"
+    #     elif word_count < _SMALL_WORD_COUNT or intent.specificity == "high":
+    #         intent.complexity = "simple"
+    #     else:
+    #         intent.complexity = "moderate"
+
+    #     # 6. Resource Strategy
+    #     if intent.specificity == "high" or has_question:
+    #         intent.max_results = 12
+    #         intent.crawl_depth = 0
+    #         intent.needs_wiki = True
+    #     else:
+    #         intent.max_results = 25
+    #         intent.needs_crawl = True
+
+    #     # 7. Confidence
+    #     conf = 0.30
+    #     if has_question: conf += 0.25
+    #     if entity_count > 0:conf += 0.20
+    #     if intent.specificity == "high": conf += 0.15
+    #     if intent.temporal: conf += 0.10
+    #     intent.confidence = min(1.0, conf)
+
+    #     return intent
 
     def _collect_from_engine_sync(
         self, source: str, results: list[dict[str, Any]], result_type: ResultType
@@ -179,11 +342,12 @@ class SmartSearch:
 
             try:
                 domain = urlparse(url).netloc.lower()
+                # snippet = r.get("snippet", r.get("description", r.get("source", "")))
                 collected.append(
                     SearchResult(
                         title=r.get("title", "")[:200],
                         url=url,
-                        snippet=r.get("snippet", r.get("description", ""))[:500],
+                        snippet=r.get("snippet", r.get("description", r.get("source", "")))[:500],
                         domain=domain,
                         source=source,
                         trust_score=calculate_trust_score(domain, result_type),
@@ -210,10 +374,6 @@ class SmartSearch:
             return tuple(keys)
 
         return sorted(self._results_buffer, key=sort_key, reverse=("date" in rank_by))
-
-    # ============================================================================
-    # NEW: Helper Methods - web_search(), image_search(), video_search()
-    # ============================================================================
 
     def web_search(
         self,
@@ -333,6 +493,7 @@ class SmartSearch:
                     )
                 except Exception as e:
                     logger.debug(f"Failed to parse image result: {e}")
+            # self._results_buffer.extend(self._collect_from_engine_sync(source="ddg_images", results=img_results, result_type=ResultType.IMAGES))
 
             logger.info(f"Image search: {len(self._results_buffer)} results")
         except Exception as e:
@@ -385,10 +546,7 @@ class SmartSearch:
 
         return self._results_buffer[:max_results]
 
-    # ============================================================================
-    # NEW: Main Smart Search Method
-    # ============================================================================
-
+    # Main Smart Search Method
     def smart_search(
         self,
         query: str,
@@ -518,10 +676,118 @@ class SmartSearch:
         )
         return results
 
-    # ============================================================================
-    # Legacy/Specialized Search Methods
-    # ============================================================================
+    def advanced_smart_search(
+        self,
+        query: str,
+        max_results: int = 20,
+        use_ranking: bool = True
+    ) -> dict[str, list[SearchResult]]:
+        """
+        Enhanced smart search with BM25 + MMR ranking.
 
+        This method first performs a smart_search, then applies advanced ranking
+        using FastRanker (BM25 + MMR + trust fusion) to reorder results for
+        better relevance and diversity.
+
+        Args:
+            query: Search query string
+            max_results: Maximum number of results per category
+            use_cache: Whether to use cached results
+            use_ranking: Whether to apply advanced ranking (set False to skip)
+
+        Returns:
+            Dictionary with categorized and ranked results:
+            {
+                "web": [SearchResult, ...],      # Ranked by BM25 + MMR + trust
+                "images": [SearchResult, ...],   # Ranked
+                "videos": [SearchResult, ...],   # Ranked
+                "wiki": [SearchResult, ...],     # Ranked
+                "academic": [SearchResult, ...]  # Ranked
+            }
+
+        Raises:
+            ValueError: If query is invalid
+        """
+        # Validate input
+        if not query or not isinstance(query, str):
+            raise ValueError("Query must be a non-empty string")
+
+        if len(query.strip()) < _QUERY_MINIMUM_LENGTH_LIMIT:
+            logger.warning(f"Query too short for advanced search: '{query}'")
+            raise ValueError(f"Query must be at least {_QUERY_MINIMUM_LENGTH_LIMIT} characters")
+
+        logger.info(f"Advanced smart search: '{query}' (max_results={max_results}, ranking={use_ranking})")
+
+        # Step 1: Perform standard smart search
+        try:
+            results = self.smart_search(query=query, max_results=max_results * 2)
+        except Exception as e:
+            logger.error(f"Smart search failed in advanced_smart_search: {e}")
+            raise RuntimeError(f"Failed to perform smart search: {e}") from e
+
+        # If ranking is disabled, just trim and return
+        if not use_ranking:
+            logger.info("Ranking disabled, returning unranked results")
+            results["web"] = results["web"][:max_results]
+            results["images"] = results["images"][:max_results]
+            results["videos"] = results["videos"][:max_results]
+            results["wiki"] = results["wiki"][:max_results]
+            results["academic"] = results["academic"][:max_results]
+            return results
+
+        # Step 2: Apply advanced ranking to each category
+        ranked_results = {}
+
+        for category in ["web", "images", "videos", "wiki", "academic"]:
+            category_results = results.get(category, [])
+
+            if not category_results:
+                ranked_results[category] = []
+                logger.debug(f"No results to rank for category: {category}")
+                continue
+
+            try:
+                # Extract trust scores for FastRanker
+                trust_scores = [float(r.trust_score) for r in category_results]
+
+                # Initialize FastRanker with results and trust scores
+                ranker = FastRanker(results=category_results, trust_scores=trust_scores)
+
+                # Get ranked indices
+                ranked_indices = ranker.rank(query)
+
+                # Reorder results based on ranking
+                ranked_category_results = [category_results[idx] for idx in ranked_indices]
+
+                # Trim to max_results
+                ranked_results[category] = ranked_category_results[:max_results]
+
+                logger.info(
+                    f"Ranked {len(category_results)} {category} results -> "
+                    f"top {len(ranked_results[category])} by BM25+MMR+trust"
+                )
+
+            except ValueError as e:
+                # FastRanker validation error
+                logger.warning(f"Ranking failed for {category}: {e}, using original order")
+                ranked_results[category] = category_results[:max_results]
+
+            except Exception as e:
+                # Unexpected error during ranking
+                logger.error(f"Unexpected error ranking {category} results: {e}")
+                # Fallback to original order
+                ranked_results[category] = category_results[:max_results]
+
+        logger.info(
+            f"Advanced search complete: {len(ranked_results['web'])} web, "
+            f"{len(ranked_results['images'])} images, {len(ranked_results['videos'])} videos, "
+            f"{len(ranked_results['wiki'])} wiki, {len(ranked_results['academic'])} academic"
+        )
+
+        return ranked_results
+
+
+    # Legacy/Specialized Search Methods
     def search_academic(
         self, query: str, max_results: int = 20, year_min: int | None = None
     ) -> list[SearchResult]:
@@ -624,10 +890,7 @@ class SmartSearch:
             :max_results
         ]
 
-    # ============================================================================
     # Utility Methods
-    # ============================================================================
-
     def _deep_crawl_top_results_sync(self, results: list[SearchResult]):
         """Fetch full text for top results."""
         for r in results:
