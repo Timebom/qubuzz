@@ -14,14 +14,35 @@
 
 """
 Scraper Layer for SERI:
-    - core.py -> scraper bot
+    - core.py -> scraper bot with robust error handling
     - robots.py -> maintain legal accountability for scraping
+    - fetch.py -> HTTP fetching with fallback support
+    - parse.py -> content parsing (HTML/PDF)
+    - store.py -> database storage with batching
+    - bloom.py -> efficient duplicate detection
+    - mark_parser.py -> lightweight document parsing
+    - http_utils -> curl_cffi based session for searching
 """
+from .bloom import BloomFilter
 from .core import WebScraper
+from .fetch import fetch_page
+from .http_utils import BROWSER_HEADERS_POOL, create_curl_session, get_with_curl
+from .mark_parser import get_custom_parser, get_mark_parser
+from .parse import process_content
 from .robots import acan_fetch, can_fetch
+from .store import PageStorer
 
 __all__ = [
+    "BloomFilter",
     "WebScraper",
+    "fetch_page",
+    "BROWSER_HEADERS_POOL",
+    "create_curl_session",
+    "get_with_curl",
+    "get_custom_parser",
+    "get_mark_parser",
+    "process_content",
     "acan_fetch",
     "can_fetch",
+    "PageStorer",
 ]

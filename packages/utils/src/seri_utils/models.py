@@ -2,7 +2,7 @@
 Helper Models for the reponses and output.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum, StrEnum, auto
 from typing import Any
@@ -23,6 +23,8 @@ class ResultType(Enum):
     MAPS = auto()
     BOOKS = auto()
     ACADEMIC = auto()
+    DICTIONARY = auto()
+    MATH = auto()
 
     @property
     def display_name(self) -> str:
@@ -119,6 +121,7 @@ class QueryIntent:
     entities: list[str] = field(default_factory=list)
     temporal: str = "none"
     complexity: str = "moderate"
+    specificity: str = "medium"
     question_type: str = "none"
     max_results: int = 10
     needs_images: bool = False
@@ -163,3 +166,195 @@ class SearchData:
     region: str = "us-en"
     page: int | None = 1
     backend: str | None = "auto"
+
+@dataclass
+class Phonetic:
+    text: str | None = None
+    audio: str | None = None
+    source_url: str | None = None
+    license: dict[str, str] | None = field(default_factory=dict)
+
+@dataclass
+class Definition:
+    definition: str
+    example: str | None = None
+    synonyms: list[str] = field(default_factory=list)
+    antonyms: list[str] = field(default_factory=list)
+
+@dataclass
+class Meaning:
+    part_of_speech: str
+    definitions: list[Definition]
+    synonyms: list[str] = field(default_factory=list)
+    antonyms: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DictionaryResult:
+    """
+    Frontend-friendly dictionary response.
+    Contains both full meanings list and separated by part-of-speech.
+    Fully JSON-serializable via .to_dict()
+    """
+    word: str
+    phonetics: list[Phonetic]
+    meanings: list[Meaning]                     # full list
+    nouns: list[Meaning] | None = None          # separated
+    verbs: list[Meaning] | None = None
+    adjectives: list[Meaning] | None = None
+    adverbs: list[Meaning] | None = None
+    other_meanings: list[Meaning] | None = None
+    source_url: str = "https://dictionaryapi.dev"
+    license: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_api(cls, raw_data: dict | list) -> 'DictionaryResult':
+        if isinstance(raw_data, list):
+            if not raw_data:
+                raise ValueError("Empty API response")
+            data = raw_data[0]
+        else:
+            data = raw_data
+
+        word = data.get("word", "")
+
+        # Phonetics
+        phonetics = [
+            Phonetic(
+                text=p.get("text"),
+                audio=p.get("audio"),
+                source_url=p.get("sourceUrl"),
+                license=p.get("license")
+            )
+            for p in data.get("phonetics", [])
+            if p.get("text") != "" and p.get("audio") != ""
+        ]
+
+        # All meanings (full list)
+        all_meanings = []
+        nouns = []
+        verbs = []
+        adjectives = []
+        adverbs = []
+        other = []
+
+        for m in data.get("meanings", []):
+            definitions = [
+                Definition(
+                    definition=d.get("definition", ""),
+                    example=d.get("example"),
+                    synonyms=d.get("synonyms", []),
+                    antonyms=d.get("antonyms", [])
+                )
+                for d in m.get("definitions", [])
+            ]
+
+            meaning = Meaning(
+                part_of_speech=m.get("partOfSpeech", "unknown"),
+                definitions=definitions,
+                synonyms=m.get("synonyms", []),
+                antonyms=m.get("antonyms", [])
+            )
+
+            all_meanings.append(meaning)
+
+            pos = meaning.part_of_speech.lower()
+            if "noun" in pos:
+                nouns.append(meaning)
+            elif "verb" in pos:
+                verbs.append(meaning)
+            elif "adjective" in pos:
+                adjectives.append(meaning)
+            elif "adverb" in pos:
+                adverbs.append(meaning)
+            else:
+                other.append(meaning)
+
+        return cls(
+            word=word,
+            phonetics=phonetics,
+            meanings=all_meanings,
+            nouns=nouns or None,
+            verbs=verbs or None,
+            adjectives=adjectives or None,
+            adverbs=adverbs or None,
+            other_meanings=other or None,
+            source_url=data.get("sourceUrls", ["https://dictionaryapi.dev"])[0],
+            license=data.get("license", {})
+        )
+
+@dataclass
+class MathStep:
+    """Single step in a mathematical solution."""
+    description: str
+    expression: str
+    latex: str | None = None
+
+@dataclass
+class MathExpression:
+    """Parsed mathematical expression."""
+    original: str
+    simplified: str | None = None
+    latex: str | None = None
+    variables: list[str] = field(default_factory=list)
+
+@dataclass
+class MathSolution:
+    """Solution to a mathematical expression or equation."""
+    input: str
+    result: str
+    result_latex: str | None = None
+    steps: list[MathStep] = field(default_factory=list)
+    expression_type: str = "evaluation"
+    numerical_result: float | None = None
+    solutions: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "input": self.input,
+            "result": self.result,
+            "result_latex": self.result_latex,
+            "steps": [
+                {
+                    "description": step.description,
+                    "expression": step.expression,
+                    "latex": step.latex,
+                }
+                for step in self.steps
+            ],
+            "expression_type": self.expression_type,
+            "numerical_result": self.numerical_result,
+            "solutions": self.solutions,
+        }
+
+@dataclass
+class WordProblemSolution:
+    """Solution to a word problem."""
+    problem: str
+    extracted_variables: list[str] = field(default_factory=list)
+    extracted_equations: list[str] = field(default_factory=list)
+    context: str | None = None
+    solutions: list[MathSolution] = field(default_factory=list)
+    steps: list[MathStep] = field(default_factory=list)
+    final_answer: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "problem": self.problem,
+            "extracted_variables": self.extracted_variables,
+            "extracted_equations": self.extracted_equations,
+            "context": self.context,
+            "solutions": [sol.to_dict() for sol in self.solutions],
+            "steps": [
+                {
+                    "description": step.description,
+                    "expression": step.expression,
+                    "latex": step.latex,
+                }
+                for step in self.steps
+            ],
+            "final_answer": self.final_answer,
+        }

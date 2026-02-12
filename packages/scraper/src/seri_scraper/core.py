@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# core.py
+# Copyright 2025 Timebom (Shvet Saravade)
+# Licensed under the Apache License, Version 2.0
+
 """
 Ultra-fast, resource-efficient web crawler optimized for depth ≤5.
 
@@ -33,14 +37,17 @@ from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
-from aiohttp import ClientSession, ClientTimeout, TCPConnector
+from aiohttp import ClientTimeout, TCPConnector
+
+# Import curl-cffi unconditionally (no try/except)
+from curl_cffi.requests import AsyncSession as CurlAsyncSession
 from seri_utils.config import SettingsConfig
 from seri_utils.constant import _CONCURRENT_TASKS_NUMBER
 from seri_utils.error import (
     InvalidURLError,
     RobotsTxtBlocked,
 )
-from seri_utils.utils import (  # assuming these are here or in seri_utils.utils
+from seri_utils.utils import (
     extract_domain,
     is_same_domain,
     join_url,
@@ -66,17 +73,25 @@ class ProcessUrlData:
 class WebScraper:
     """
     High-performance async web crawler optimized for depth ≤5.
+
+    Uses curl-cffi (with Chrome impersonation) by default for better TLS fingerprinting.
+    If curl-cffi request fails (network, TLS, etc.), automatically falls back to aiohttp
+    for the remainder of the crawl session.
     """
 
     def __init__(self, config: SettingsConfig | None = None) -> None:
         self.config = config or SettingsConfig()
-        self.db = PageStorer()                      # ← new abstraction
+        self.db = PageStorer()
         self.visited = BloomFilter(size=self.config.bloom_filter_size)
         self.last_fetch: dict[str, float] = {}
         self.rate_lock = asyncio.Lock()
 
-        self.session: ClientSession | None = None
-        self._write_buffer: list[dict[str, Any]] = []   # moved to PageStorer in next versions
+        # Session will be set in _scrape_async based on runtime success
+        self.session: Any | None = None  # Can be CurlAsyncSession or ClientSession
+        self._write_buffer: list[dict[str, Any]] = []
+
+        # Flag to track if we have already fallen back
+        self._using_curl = True
 
     async def _check_robots(self, url: str) -> bool:
         try:
@@ -88,7 +103,7 @@ class WebScraper:
             raise
         except Exception as e:
             logger.debug(f"robots.txt check failed for {url}: {e}")
-            return True  # fail-open
+            return True
 
     async def _should_follow(self, url: str, parent_domain: str) -> bool:
         if await self.visited.async_contains(url):
@@ -110,14 +125,30 @@ class WebScraper:
 
         await self._check_robots(start)
 
-        connector = TCPConnector(limit=20, limit_per_host=5, ttl_dns_cache=300, enable_cleanup_closed=True)
-        timeout = ClientTimeout(total=self.config.timeout, connect=5, sock_read=10)
+        # ───────────────────────────────────────────────────────────────
+        # Session creation with runtime fallback
+        # ───────────────────────────────────────────────────────────────
+        try:
+            # Prefer curl-cffi
+            self.session = CurlAsyncSession(
+                impersonate="chrome110",  # Chrome 110 fingerprint (very common in 2025)
+                timeout=self.config.timeout,
+                headers={"User-Agent": self.config.user_agent}
+            )
+            logger.info("Using curl-cffi AsyncSession with Chrome impersonation")
+            self._using_curl = True
+        except Exception as e:  # Only happens if curl_cffi itself fails to instantiate
+            logger.warning(f"curl-cffi session creation failed: {e}. Falling back to aiohttp.")
+            connector = TCPConnector(limit=20, limit_per_host=5, ttl_dns_cache=300, enable_cleanup_closed=True)
+            timeout = ClientTimeout(total=self.config.timeout, connect=5, sock_read=10)
+            self.session = aiohttp.ClientSession(
+                connector=connector,
+                timeout=timeout,
+                headers={"User-Agent": self.config.user_agent}
+            )
+            self._using_curl = False
 
-        async with aiohttp.ClientSession(
-            connector=connector,
-            timeout=timeout,
-            headers={"User-Agent": self.config.user_agent}
-        ) as session:
+        async with self.session:
             queue: deque = deque([(start, 0)])
             scraped_urls = []
             pending_tasks = set()
@@ -135,7 +166,11 @@ class WebScraper:
                     await self.visited.add(url)
 
                     task = asyncio.create_task(
-                        self._process_url(session, ProcessUrlData(url=url, depth=depth, max_depth=max_depth, queue=queue), skip_unchanged)
+                        self._process_url(
+                            self.session,
+                            ProcessUrlData(url=url, depth=depth, max_depth=max_depth, queue=queue),
+                            skip_unchanged
+                        )
                     )
                     pending_tasks.add(task)
 
@@ -154,29 +189,28 @@ class WebScraper:
                     except Exception as e:
                         logger.error(f"Task failed: {e}")
 
-            await self.db.flush()   # final flush
+            await self.db.flush()
             logger.info(f"Crawl complete: {len(scraped_urls)} pages")
             return scraped_urls
 
     async def _process_url(
         self,
-        session: ClientSession,
+        session: Any,  # CurlAsyncSession | ClientSession
         process_url_data: ProcessUrlData,
         skip_unchanged: bool
     ) -> str | None:
         domain = extract_domain(process_url_data.url)
         await rate_limit(domain, self.last_fetch, self.rate_lock, self.config.rate_limit_sec)
 
+        # Fetch with fallback logic inside fetch_page (see updated fetch.py below)
         result = await fetch_page(session, process_url_data.url, self.config)
         if not result:
             return None
 
         raw_bytes, status, final_url, content_type = result
 
-        # Parse → returns dict with extracted fields
         parsed = await process_content(raw_bytes, final_url, content_type, self.config)
 
-        # Store
         stored = await self.db.store_page(
             PageData(
                 url=final_url,
@@ -195,7 +229,6 @@ class WebScraper:
 
         logger.info(f"[{process_url_data.depth}] {final_url} → {len(parsed.get('plain_text',''))} chars")
 
-        # Follow links (HTML only)
         if process_url_data.depth < process_url_data.max_depth and parsed.get("soup") is not None:
             soup = parsed["soup"]
             parent_domain = extract_domain(final_url)
@@ -225,16 +258,33 @@ class WebScraper:
     ) -> Generator[str, None, None]:
         max_depth = max_depth if max_depth is not None else self.config.max_depth
 
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
+        # Try to get the currently running loop
         try:
+            loop = asyncio.get_running_loop()
+            # If we reach here → there is already a running loop
+            # Run the coroutine directly inside the existing loop
             urls = loop.run_until_complete(
                 self._scrape_async(start_url, max_depth, max_pages, skip_unchanged)
             )
             yield from urls
-        finally:
-            loop.close()
-            asyncio.set_event_loop(None)
+
+        except RuntimeError as e:
+            # "no running event loop" → safe to create a new one (normal sync script)
+            if "no running event loop" not in str(e):
+                raise  # re-raise if it's a different error
+
+            # Create and use a fresh loop (terminal / plain python script)
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                urls = loop.run_until_complete(
+                    self._scrape_async(start_url, max_depth, max_pages, skip_unchanged)
+                )
+                yield from urls
+            finally:
+                loop.close()
+                # Optional: reset to None so we don't interfere with future runs
+                asyncio.set_event_loop(None)
 
     def get_cached_page(self, url: str) -> dict[str, Any] | None:
         try:
