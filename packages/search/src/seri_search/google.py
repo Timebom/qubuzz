@@ -356,7 +356,7 @@ class _GoogleSearchBase:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], user_id: int | None = None, **kwargs) -> None:
         """
         Save data to cache.
 
@@ -370,7 +370,7 @@ class _GoogleSearchBase:
             data["cached_at"] = datetime.now().isoformat()
 
             # SQLiteManager will auto-generate cache_key internally
-            self.db.save_request("google", query, json.dumps(data), **kwargs)
+            self.db.save_request("google", query, json.dumps(data), user_id=user_id, **kwargs)
             logger.debug(f"Cached: {query[:50]}")
 
         except Exception as e:
@@ -405,6 +405,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -431,7 +432,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
 
         limit = max(1, min(search_data.max_results, 10))
         return self.search_page(
-            SearchData(query=search_data.query, category=search_data.category, max_results=limit)
+            SearchData(query=search_data.query, category=search_data.category, max_results=limit, user_id=search_data.user_id)
         )
 
     def search_with_operators(
@@ -445,6 +446,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             operators: GoogleSearchOperators instance with operators applied
 
@@ -466,6 +468,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query=final_query,
                 max_results=search_data.max_results,
                 category=search_data.category,
+                user_id=search_data.user_id
             )
         )
 
@@ -478,6 +481,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -546,7 +550,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 )
 
             self._cache_save(
-                search_data.query, {"results": results, "query": full_query}, **cache_params
+                search_data.query, {"results": results, "query": full_query}, user_id=search_data.user_id, **cache_params
             )
             logger.info(f"[API] Google: {len(results)} results for '{search_data.query}'")
             return results
@@ -575,20 +579,20 @@ class GoogleSearchAPI(_GoogleSearchBase):
             raise ScraperException(f"Google API unexpected error: {e}") from e
 
     # Enriched + metadata (shared with scraper)
-    def get_infobox(self, url: str) -> dict[str, Any] | None:
+    def get_infobox(self, url: str, user_id: int | None = None) -> dict[str, Any] | None:
         """Fetch metadata for a URL"""
         if not url or not isinstance(url, str):
             return None
-        return self._fetch_page_metadata(url, "infobox")
+        return self._fetch_page_metadata(url, "infobox", user_id=user_id)
 
-    def extract_properties(self, url: str, properties: list[str]) -> dict[str, Any]:
+    def extract_properties(self, url: str, properties: list[str], user_id: int | None = None) -> dict[str, Any]:
         """Extract specific properties from page metadata"""
         if not url or not properties:
             return {}
-        infobox = self.get_infobox(url) or {}
+        infobox = self.get_infobox(url, user_id=user_id) or {}
         return {p: infobox.get(p) for p in properties if p in infobox}
 
-    def _fetch_page_metadata(self, url: str, kind: str) -> dict | None:
+    def _fetch_page_metadata(self, url: str, kind: str, user_id: int | None = None) -> dict | None:
         """Fetch and parse page metadata"""
         cache_params = {"kind": kind}
         # Use URL as query for metadata caching
@@ -623,7 +627,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 "url": url,
             }
 
-            self._cache_save(url, {kind: meta}, **cache_params)
+            self._cache_save(url, {kind: meta}, user_id=user_id, **cache_params)
             return meta
 
         except requests.Timeout:
@@ -650,6 +654,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             ),
             include_infobox: the snippet of the search
             include_properties: specific properties of the search (e.g. ['anotations', 'releaseDate'])
@@ -683,10 +688,10 @@ class GoogleSearchAPI(_GoogleSearchBase):
 
             if item["url"]:
                 if include_infobox:
-                    item["infobox"] = self.get_infobox(item["url"])
+                    item["infobox"] = self.get_infobox(item["url"], user_id=search_data.user_id)
                 if include_properties:
                     item["properties"] = self.extract_properties(
-                        item["url"], include_properties or []
+                        item["url"], include_properties or [], user_id=search_data.user_id
                     )
             enriched.append(item)
 
@@ -706,6 +711,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             scraper: instance of WebScraper for scraping if need.
             max_crawl: no. of links to be followed.
@@ -726,6 +732,7 @@ class GoogleSearchAPI(_GoogleSearchBase):
                 query=search_data.query,
                 category=search_data.category,
                 max_results=search_data.max_results or 10,
+                user_id=search_data.user_id
             )
         )
         urls = [r["url"] for r in results[:max_crawl] if r.get("url")]
@@ -833,6 +840,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -851,7 +859,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
 
         limit = max(1, min(search_data.max_results, 10))
         return self.search_page(
-            SearchData(query=search_data.query, category=search_data.category, max_results=limit)
+            SearchData(query=search_data.query, category=search_data.category, max_results=limit, user_id=search_data.user_id)
         )
 
     def search_with_operators(
@@ -864,6 +872,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             operators: GoogleSearchOperators instance with operators applied
 
@@ -885,6 +894,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
                 query=final_query,
                 max_results=search_data.max_results,
                 category=search_data.category,
+                user_id=search_data.user_id
             )
         )
 
@@ -897,6 +907,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
                 query: Search query string (non-empty).
                 category: Category for query boosting (books, entertainment, games, history, other).
                 max_results: Maximum results (1-30).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -969,7 +980,7 @@ class GoogleSearchScraper(_GoogleSearchBase):
                     continue
 
             self._cache_save(
-                search_data.query, {"results": results, "query": full_query}, **cache_params
+                search_data.query, {"results": results, "query": full_query}, user_id=search_data.user_id, **cache_params
             )
             logger.info(f"[SCRAPE] Google: {len(results)} results for '{search_data.query}'")
             return results

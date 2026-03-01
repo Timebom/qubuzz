@@ -158,7 +158,7 @@ class YouTubeSearch:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], user_id: int | None = None, **kwargs) -> None:
         """
         Save data to cache.
 
@@ -172,7 +172,7 @@ class YouTubeSearch:
             data["cached_at"] = datetime.now().isoformat()
 
             # SQLiteManager will auto-generate cache_key internally
-            self.db.save_request("youtube", query, json.dumps(data), **kwargs)
+            self.db.save_request("youtube", query, json.dumps(data), user_id=user_id, **kwargs)
             logger.debug(f"Cached: {query[:50]}")
 
         except Exception as e:
@@ -191,6 +191,7 @@ class YouTubeSearch:
                 query: Raw search query (e.g., "machine learning tutorials")
                 category: Category filter ("books", "entertainment", "games", "history", "other")
                 max_results: Max results per page (1-50, default from config)
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             page_token: Pagination token from previous response
 
@@ -283,7 +284,7 @@ class YouTubeSearch:
                 "nextPageToken": response.get("nextPageToken"),
             }
 
-            self._cache_save(search_data.query, {"results": result}, **cache_params)
+            self._cache_save(search_data.query, {"results": result}, user_id=search_data.user_id, **cache_params)
             logger.info(f"YouTube search returned {len(items)} results for: '{search_data.query}'")
             return result
 
@@ -319,13 +320,14 @@ class YouTubeSearch:
             logger.error(f"YouTube search failed: {e}")
             raise ScraperException(f"YouTube search failed: {e}") from e
 
-    def search_all(self, query: str, max_total: int = 20) -> list[dict[str, Any]]:
+    def search_all(self, query: str, max_total: int = 20, user_id: int | None = None) -> list[dict[str, Any]]:
         """
         Fetch up to max_total search results by following nextPageToken.
 
         Args:
             query: Search query string
             max_total: Maximum total results to fetch
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             List of video result dicts
@@ -347,7 +349,7 @@ class YouTubeSearch:
         while fetched < max_total:
             try:
                 resp = self.search(
-                    SearchData(query=query, max_results=min(50, max_total - fetched)),
+                    SearchData(query=query, max_results=min(50, max_total - fetched), user_id=user_id),
                     page_token=page_token,
                 )
             except APIQuotaExceeded:
@@ -372,13 +374,14 @@ class YouTubeSearch:
         logger.info(f"YouTube search_all fetched {len(all_items)} total results")
         return all_items[:max_total]
 
-    def get_infobox(self, video_id: str) -> dict[str, Any] | None:
+    def get_infobox(self, video_id: str, user_id: int | None) -> dict[str, Any] | None:
         """
         Get structured metadata for a video using videos.list.
         Returns a normalized dict, not the raw API response.
 
         Args:
             video_id: YouTube video ID
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             Infobox dict or None if video not found
@@ -441,7 +444,7 @@ class YouTubeSearch:
             }
 
             # Save to cache with video_id as query
-            self._cache_save(video_id, {"infobox": infobox}, **cache_params)
+            self._cache_save(video_id, {"infobox": infobox}, user_id=user_id, **cache_params)
             return infobox
 
         except HttpError as e:
@@ -460,13 +463,14 @@ class YouTubeSearch:
             logger.error(f"YouTube infobox failed for {video_id}: {e}")
             return None
 
-    def extract_properties(self, video_id: str, properties: list[str]) -> dict[str, Any]:
+    def extract_properties(self, video_id: str, properties: list[str], user_id: int | None = None) -> dict[str, Any]:
         """
         Extract specific statistics properties (e.g. ['viewCount', 'likeCount']).
 
         Args:
             video_id: YouTube video ID
             properties: List of property names to extract
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             Dict with requested properties and their values
@@ -519,7 +523,7 @@ class YouTubeSearch:
             result = {p: stats.get(p) for p in properties if p in stats}
 
             # Save to cache with video_id as query
-            self._cache_save(video_id, {"properties": result}, **cache_params)
+            self._cache_save(video_id, {"properties": result}, user_id=user_id, **cache_params)
             return result
 
         except HttpError as e:
@@ -537,6 +541,7 @@ class YouTubeSearch:
         self,
         video_id: str,
         parts: list[str] | None = None,
+        user_id: int | None = None
     ) -> dict[str, Any] | None:
         """
         Retrieve detailed information about a YouTube video.
@@ -545,6 +550,7 @@ class YouTubeSearch:
             video_id: YouTube video ID (11 characters)
             parts: List of parts to request (subset of VIDEO_PARTS).
                    If None, fetches commonly used parts.
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             Normalized video details dictionary or None if not found/error
@@ -653,7 +659,7 @@ class YouTubeSearch:
                 status = video["status"]
                 details["privacy_status"] = status.get("privacyStatus", "unlisted")
 
-            self._cache_save(video_id, {"details": details}, **cache_params)
+            self._cache_save(video_id, {"details": details}, user_id=user_id, **cache_params)
             logger.info(f"YouTube video details fetched: {video_id}")
             return details
 
@@ -676,6 +682,7 @@ class YouTubeSearch:
         channel_id: str | None = None,
         for_username: str | None = None,
         parts: list[str] | None = None,
+        user_id: int | None = None
     ) -> dict[str, Any] | None:
         """
         Retrieve information about a YouTube channel.
@@ -687,6 +694,7 @@ class YouTubeSearch:
             for_username: YouTube username/handle (@handle or legacy username)
             parts: List of parts to request (subset of CHANNEL_PARTS).
                    If None, fetches commonly used parts.
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             Normalized channel info dictionary or None if not found/error
@@ -782,7 +790,7 @@ class YouTubeSearch:
                 branding = channel["brandingSettings"]
                 info["banner"] = branding.get("image", {}).get("bannerExternalUrl", "")
 
-            self._cache_save(cache_key, {"channel": info}, **cache_params)
+            self._cache_save(cache_key, {"channel": info}, user_id=user_id, **cache_params)
             logger.info(f"YouTube channel info fetched: {identifier}")
             return info
 
@@ -814,6 +822,7 @@ class YouTubeSearch:
                 query: Search query
                 category: Category filter
                 max_results: Max results to return
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             include_infobox: Whether to fetch infobox data
             include_properties: List of properties to extract
@@ -838,6 +847,7 @@ class YouTubeSearch:
                     query=search_data.query,
                     category=search_data.category,
                     max_results=search_data.max_results,
+                    user_id=search_data.user_id
                 )
             )
         except (ScraperException, APIQuotaExceeded) as e:
@@ -864,12 +874,12 @@ class YouTubeSearch:
 
                 if video_id:
                     if include_infobox:
-                        infobox = self.get_infobox(video_id)
+                        infobox = self.get_infobox(video_id, user_id=search_data.user_id)
                         if infobox:
                             item["infobox"] = infobox
 
                     if include_properties:
-                        props = self.extract_properties(video_id, include_properties)
+                        props = self.extract_properties(video_id, include_properties, user_id=search_data.user_id)
                         if props:
                             item["properties"] = props
                 else:
@@ -894,7 +904,7 @@ class YouTubeSearch:
         """Search only for YouTube Shorts (duration < 60 seconds).
 
         Args:
-            searchdata: SearchData with query, category, maxresults
+            searchdata: SearchData with query, category, maxresults, user_id
             pagetoken: Pagination token
 
         Returns:
@@ -909,7 +919,7 @@ class YouTubeSearch:
         for item in items:
             videoid = item.get('id', {}).get('videoId')
             if videoid:
-                details = self.get_video_details(videoid, parts=['contentDetails'])
+                details = self.get_video_details(videoid, parts=['contentDetails'], user_id=searchdata.user_id)
                 duration = details.get('duration', '') if details else ''
                 # Parse PTXmYnZs -> total seconds <60 for shorts
                 if self._is_short_duration(duration):
@@ -921,7 +931,7 @@ class YouTubeSearch:
         """Search only for regular YouTube videos (duration >= 60 seconds, excluding shorts).
 
         Args:
-            searchdata: SearchData with query, category, maxresults
+            searchdata: SearchData with query, category, maxresults, user_id
             pagetoken: Pagination token
 
         Returns:
@@ -936,7 +946,7 @@ class YouTubeSearch:
         for item in items:
             videoid = item.get('id', {}).get('videoId')
             if videoid:
-                details = self.get_video_details(videoid, parts=['contentDetails'])
+                details = self.get_video_details(videoid, parts=['contentDetails'], user_id=searchdata.user_id)
                 duration = details.get('duration', '') if details else ''
                 # Parse PTXmYnZs -> total seconds >=60
                 if not self._is_short_duration(duration):

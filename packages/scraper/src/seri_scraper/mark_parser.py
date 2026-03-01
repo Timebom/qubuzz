@@ -19,6 +19,7 @@ Primary backend: pymupdf4llm (fast, tiny footprint, clean markdown)
 import io
 import json
 import logging
+import warnings
 from typing import Any
 
 import pymupdf4llm
@@ -30,7 +31,9 @@ class LightParser:
     """
     Minimal parser using pymupdf4llm for high-quality markdown output.
     """
-
+    warnings.warn("`mark_parser` is deprecated. Use `html_to_markdown` instead.",
+                      category=DeprecationWarning,
+                      stacklevel=2)
     def parse_bytes(self, raw_bytes: bytes, filename: str | None = None) -> dict[str, Any]:
         """
         Parse PDF bytes into structured markdown using pymupdf4llm.

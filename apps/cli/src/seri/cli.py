@@ -834,6 +834,18 @@ Examples:
 
     elapsed_time = (datetime.now() - start_time).total_seconds()
 
+    # if not args.quiet:  # Or add a flag like --log-history
+    #     try:
+    #         db.save_user_request(
+    #             db.default_cli_user_id,
+    #             args.type,
+    #             args.query,
+    #             json.dumps(results, ensure_ascii=False),
+    #         )
+    #         console.print("[dim]Query logged to history (cli_default user)[/dim]")
+    #     except Exception as e:
+    #         console.print(f"[yellow]Warning: Could not log history: {e}[/yellow]")
+
     # 6. Render Output
 
     # Case A: Legacy text output

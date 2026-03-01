@@ -10,7 +10,7 @@ Designed to be imported and used by any scraper or fetcher.
 import logging
 import random
 import typing
-from typing import Any, Optional
+from typing import Any
 
 import requests  # fallback
 from curl_cffi import BrowserTypeLiteral
@@ -50,10 +50,10 @@ BROWSER_IMPERSONATE = ['edge99', 'edge101', 'chrome99', 'chrome100', 'chrome101'
 
 
 def create_curl_session(
-    config: Optional[SettingsConfig] = None,
+    config: SettingsConfig | None = None,
     impersonate: str | None = 'chrome110',
     timeout: int = 15,
-    headers: Optional[dict] = None,
+    headers: dict | None = None,
 ) -> curl_requests.Session:
     """
     Create a curl_cffi session with browser impersonation.
@@ -90,12 +90,52 @@ def create_curl_session(
         raise
 
 
+async def async_create_curl_session(
+    config: SettingsConfig | None = None,
+    impersonate: str | None = 'chrome110',
+    timeout: int = 15,
+    headers: dict | None = None,
+) -> curl_requests.AsyncSession:
+    """
+    Create a curl_cffi session with browser impersonation.
+
+    Returns:
+        curl_requests.Session
+    """
+    config = config or SettingsConfig()
+    valid_impersonate: BrowserTypeLiteral = 'chrome110'
+    if impersonate and impersonate in BROWSER_IMPERSONATE:
+        valid_impersonate = typing.cast("BrowserTypeLiteral", impersonate or random.choice(BROWSER_IMPERSONATE))
+    else:
+        valid_impersonate = typing.cast("BrowserTypeLiteral", random.choice(BROWSER_IMPERSONATE))
+
+    try:
+        session = curl_requests.AsyncSession(
+            impersonate=valid_impersonate,
+            timeout=timeout or config.timeout,
+        )
+
+        # Apply random browser-like headers
+        base_headers = random.choice(BROWSER_HEADERS_POOL).copy()
+        if headers:
+            base_headers.update(headers)
+        base_headers["User-Agent"] = config.user_agent  # respect config override
+
+        session.headers.update(base_headers)
+
+        logger.debug(f"curl_cffi session created (impersonate={impersonate})")
+        return session
+
+    except Exception as e:
+        logger.warning(f"Failed to create curl_cffi session: {e}. Will fall back later.")
+        raise
+
 def get_with_curl(
     url: str,
-    config: Optional[SettingsConfig] = None,
-    session: Optional[curl_requests.Session] = None,
-    timeout: Optional[int] = None,
-    headers: Optional[dict] = None,
+    config: SettingsConfig | None = None,
+    session: curl_requests.Session | None = None,
+    timeout: int | None = None,
+    headers: dict | None = None,
     **kwargs: Any,
 ) -> curl_requests.models.Response | requests.Response:
     """

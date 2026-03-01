@@ -17,6 +17,7 @@ dependencies = [
     "pymupdf-layout >= 1.27.0",
     "pymupdf4llm >= 0.2.7",
     "weasyprint >= 68.0",
+    "markdownify >= 1.2.2",
     "seri-db",
     "seri-utils",
 ]

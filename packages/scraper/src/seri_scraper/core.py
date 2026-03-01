@@ -125,13 +125,10 @@ class WebScraper:
 
         await self._check_robots(start)
 
-        # ───────────────────────────────────────────────────────────────
-        # Session creation with runtime fallback
-        # ───────────────────────────────────────────────────────────────
         try:
             # Prefer curl-cffi
             self.session = CurlAsyncSession(
-                impersonate="chrome110",  # Chrome 110 fingerprint (very common in 2025)
+                impersonate="chrome110",
                 timeout=self.config.timeout,
                 headers={"User-Agent": self.config.user_agent}
             )
@@ -249,7 +246,32 @@ class WebScraper:
 
     # ── Public API ────────────────────────────────────────────────────────
 
-    def scrape(
+    async def scrape(
+        self,
+        start_url: str,
+        max_depth: int | None = None,
+        max_pages: int | None = None,
+        skip_unchanged: bool = True,
+    ) -> list[str]:
+        """
+        Asynchronously scrape pages starting from start_url.
+
+        Returns:
+            List of successfully scraped/final URLs
+        """
+        max_depth = max_depth if max_depth is not None else self.config.max_depth
+
+        # No need to detect loop — we're already async
+        urls = await self._scrape_async(
+            start_url,
+            max_depth=max_depth,
+            max_pages=max_pages,
+            skip_unchanged=skip_unchanged
+        )
+
+        return urls
+
+    def scrape_old(
         self,
         start_url: str,
         max_depth: int | None = None,

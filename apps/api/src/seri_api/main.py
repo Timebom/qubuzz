@@ -70,6 +70,17 @@ def create_app() -> FastAPI:
     app.include_router(routers.youtube.router, prefix="/api/v1", tags=["YouTube"])
     app.include_router(routers.dictionary.router, prefix="/api/v1", tags=["Dictionary"])
     app.include_router(routers.math.router, prefix="/api/v1", tags=["Math"])
+    app.include_router(routers.auth.router, prefix="/api/v1", tags=["Authentication"])
+
+
+    @app.get("/")
+    async def root():
+        """Root endpoint"""
+        return {
+            "message": f"Welcome to {settings.project_name}",
+            "version": settings.version,
+            "docs": "/docs" if settings.environment == "development" else "Documentation not available in production"
+        }
 
     return app
 

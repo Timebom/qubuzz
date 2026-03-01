@@ -30,7 +30,7 @@ from seri_utils.constant import (
     TIER_2_DOMAINS,
     TIER_3_DOMAINS,
 )
-from seri_utils.error import APIQuotaExceeded
+from seri_utils.error import APIQuotaExceeded, RobotsTxtBlocked
 from seri_utils.models import (
     EngineType,
     QueryIntent,
@@ -38,6 +38,7 @@ from seri_utils.models import (
     SearchData,
     SearchResult,
 )
+from seri_utils.utils import normalize_url
 
 from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
 from .fastrank import FastRanker
@@ -375,12 +376,130 @@ class SmartSearch:
 
         return sorted(self._results_buffer, key=sort_key, reverse=("date" in rank_by))
 
+    async def get_page_content(
+        self,
+        url: str,
+        max_depth: int = 0,              # default: just the page itself
+        max_pages: int = 1,
+        prefer_markdown: bool = True,
+        timeout_sec: int = 18,
+    ) -> dict[str, Any] | None:
+        """
+        On-demand fetch & parse of a single page (or very shallow crawl).
+        Intended to be called when user explicitly requests full content of a result.
+
+        Returns dict with at least:
+        {
+            "url": str,
+            "final_url": str,
+            "title": str | None,
+            "plain_text": str | None,
+            "markdown": str | None,
+            "status": "success" | "timeout" | "error" | "blocked" | "not_found",
+            "error_message": str | None,
+            "from_cache": bool
+        }
+        """
+        normalized_url = normalize_url(url)
+
+        # 1. Fast path: check cache first
+        cached = self.web.get_cached_page(normalized_url)
+        if cached and cached.get("plain_text"):
+            return {
+                "url": url,
+                "final_url": cached.get("url", url),
+                "title": cached.get("title"),
+                "plain_text": cached.get("plain_text"),
+                "markdown": cached.get("markdown_content"),
+                "status": "success",
+                "from_cache": True
+            }
+
+        # 2. Not in cache → perform light scrape
+        try:
+            scraper = WebScraper(self.config)
+            # Override timeout if needed (very important for UX)
+            scraper.config.timeout = min(scraper.config.timeout, timeout_sec)
+
+            scraped_urls = []
+
+            # We consume only one iteration — safe even if depth > 0
+            scraped_urls = await self.web.scrape(           # ← add await
+                start_url=normalize_url(url),
+                max_depth=max_depth,
+                max_pages=max_pages,
+                skip_unchanged=True
+            )
+
+            if not scraped_urls:
+                return {
+                    "url": url,
+                    "status": "no_content",
+                    "error_message": "Page could not be fetched or parsed",
+                    "from_cache": False
+                }
+
+            # Get the freshly stored content
+            fresh = self.web.get_cached_page(normalized_url)
+            if not fresh or not fresh.get("plain_text"):
+                return {
+                    "url": url,
+                    "status": "parse_failed",
+                    "error_message": "Content was fetched but could not be extracted",
+                    "from_cache": False
+                }
+
+            content_key = "markdown_content" if prefer_markdown else "plain_text"
+            main_content = fresh.get(content_key) or fresh.get("plain_text", "")
+
+            return {
+                "url": url,
+                "final_url": fresh.get("url", url),
+                "title": fresh.get("title"),
+                "plain_text": fresh.get("plain_text"),
+                "markdown": fresh.get("markdown_content"),
+                "selected_content": main_content[:220_000],  # hard cap
+                "status": "success",
+                "from_cache": False,
+                "fetched_at": fresh.get("timestamp", None)
+            }
+
+        except RobotsTxtBlocked:
+            return {
+                "url": url,
+                "status": "blocked",
+                "error_message": "Blocked by robots.txt",
+                "from_cache": False
+            }
+        except Exception as e:
+            logger.warning(f"Light scrape failed for {url}: {e}", exc_info=False)
+            return {
+                "url": url,
+                "status": "error",
+                "error_message": str(e)[:180],
+                "from_cache": False
+            }
+
+    async def get_page_content_lazy(
+        self,
+        url: str,
+    ) -> dict[str, Any] | None:
+        """Even stricter version: only the exact page, aggressive timeout."""
+        return await self.get_page_content(
+            url=url,
+            max_depth=0,
+            max_pages=1,
+            timeout_sec=14,
+            prefer_markdown=True,
+        )
+
     def web_search(
         self,
         query: str,
         max_results: int = 20,
         engine: EngineType = EngineType.AUTO,
         include_wiki: bool = True,
+        user_id: int | None = None
     ) -> list[SearchResult]:
         """
         Pure web search using a single engine (Google OR DuckDuckGo).
@@ -405,7 +524,7 @@ class SmartSearch:
         # Wikipedia search if requested
         if include_wiki:
             try:
-                wiki_results = self.wiki.search(SearchData(query, max_results=3))
+                wiki_results = self.wiki.search(SearchData(query, max_results=3, user_id=user_id))
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("wikipedia", wiki_results, ResultType.WIKI)
                 )
@@ -421,7 +540,7 @@ class SmartSearch:
         # Perform search with selected engine
         if selected_engine == EngineType.GOOGLE:
             try:
-                google_results = self.google.search(SearchData(query, max_results=max_results))
+                google_results = self.google.search(SearchData(query, max_results=max_results, user_id=user_id))
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("google", google_results, ResultType.WEB)
                 )
@@ -435,7 +554,7 @@ class SmartSearch:
 
         if selected_engine == EngineType.DDG:
             try:
-                ddg_results = self.ddg.search(SearchData(query, max_results=max_results))
+                ddg_results = self.ddg.search(SearchData(query, max_results=max_results, user_id=user_id))
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("ddg", ddg_results, ResultType.WEB)
                 )
@@ -451,6 +570,7 @@ class SmartSearch:
         self,
         query: str,
         max_results: int = 20,
+        user_id: int | None = None
     ) -> list[SearchResult]:
         """
         Image-specific search using DuckDuckGo image search.
@@ -471,7 +591,7 @@ class SmartSearch:
         self._results_buffer.clear()
 
         try:
-            img_results = self.ddg.search_images(SearchData(query, max_results=max_results))
+            img_results = self.ddg.search_images(SearchData(query, max_results=max_results, user_id=user_id))
             for img in img_results:
                 url = img.get("url", "")
                 if not url or url in self._seen_urls:
@@ -505,6 +625,7 @@ class SmartSearch:
         self,
         query: str,
         max_results: int = 20,
+        user_id: int | None = None
     ) -> list[SearchResult]:
         """
         Video-specific search using YouTube API.
@@ -533,7 +654,7 @@ class SmartSearch:
             return []
 
         try:
-            yt_results = self.youtube.search(SearchData(query=query, max_results=max_results))
+            yt_results = self.youtube.search(SearchData(query=query, max_results=max_results, user_id=user_id))
             self._results_buffer.extend(
                 self._collect_from_engine_sync("youtube", yt_results["items"], ResultType.VIDEOS)
             )
@@ -547,7 +668,7 @@ class SmartSearch:
         return self._results_buffer[:max_results]
 
     # Main Smart Search Method
-    def smart_search(
+    async def smart_search(
         self,
         query: str,
         max_results: int = 20,
@@ -557,6 +678,7 @@ class SmartSearch:
         include_videos: bool | None = None,
         include_wiki: bool | None = None,
         deep_crawl: bool = False,
+        user_id: int | None = None,
     ) -> dict[str, list[SearchResult]]:
         """
         Comprehensive intelligent search across all modalities.
@@ -571,6 +693,7 @@ class SmartSearch:
             include_videos: Whether to include video search (None = auto-detect)
             include_wiki: Whether to include Wikipedia (None = auto-detect)
             deep_crawl: Whether to perform deep crawling on top results
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             Dictionary with keys: "web", "images", "videos", "wiki", "academic"
@@ -617,6 +740,7 @@ class SmartSearch:
                     max_results=max_results,
                     engine=engine,
                     include_wiki=False,  # Handle wiki separately
+                    user_id=user_id
                 )
 
                 # Categorize results
@@ -634,7 +758,7 @@ class SmartSearch:
         # 2. Wikipedia Search (if needed and not already included)
         if intent.needs_wiki:
             try:
-                wiki_results = self.wiki.search(SearchData(query=query, max_results=3))
+                wiki_results = self.wiki.search(SearchData(query=query, max_results=3, user_id=user_id))
                 wiki_collected = self._collect_from_engine_sync(
                     "wikipedia", wiki_results, ResultType.WIKI
                 )
@@ -645,7 +769,7 @@ class SmartSearch:
         # 3. Image Search (using helper method)
         if intent.needs_images:
             try:
-                image_results = self.image_search(query=query, max_results=max_results)
+                image_results = self.image_search(query=query, max_results=max_results, user_id=user_id)
                 results["images"].extend(image_results)
             except Exception as e:
                 logger.error(f"Image search failed in smart_search: {e}")
@@ -653,7 +777,7 @@ class SmartSearch:
         # 4. Video Search (using helper method)
         if intent.needs_video:
             try:
-                video_results = self.video_search(query=query, max_results=min(10, max_results))
+                video_results = self.video_search(query=query, max_results=min(10, max_results), user_id=user_id)
                 results["videos"].extend(video_results)
             except Exception as e:
                 logger.error(f"Video search failed in smart_search: {e}")
@@ -661,7 +785,7 @@ class SmartSearch:
         # 5. Deep crawl if needed
         if intent.needs_crawl and results["web"]:
             top_results = results["web"][: min(5, len(results["web"]))]
-            self._deep_crawl_top_results_sync(top_results)
+            await self._deep_crawl_top_results(top_results)
 
         # Final trimming to ensure balanced results
         results["web"] = results["web"][:max_results]
@@ -676,11 +800,12 @@ class SmartSearch:
         )
         return results
 
-    def advanced_smart_search(
+    async def advanced_smart_search(
         self,
         query: str,
         max_results: int = 20,
-        use_ranking: bool = True
+        use_ranking: bool = True,
+        user_id: int | None = None,
     ) -> dict[str, list[SearchResult]]:
         """
         Enhanced smart search with BM25 + MMR ranking.
@@ -694,6 +819,7 @@ class SmartSearch:
             max_results: Maximum number of results per category
             use_cache: Whether to use cached results
             use_ranking: Whether to apply advanced ranking (set False to skip)
+            user_id: Whether to store a perticular request to the affiliated user
 
         Returns:
             Dictionary with categorized and ranked results:
@@ -720,7 +846,7 @@ class SmartSearch:
 
         # Step 1: Perform standard smart search
         try:
-            results = self.smart_search(query=query, max_results=max_results * 2)
+            results = await self.smart_search(query=query, max_results=max_results, user_id=user_id)
         except Exception as e:
             logger.error(f"Smart search failed in advanced_smart_search: {e}")
             raise RuntimeError(f"Failed to perform smart search: {e}") from e
@@ -789,7 +915,7 @@ class SmartSearch:
 
     # Legacy/Specialized Search Methods
     def search_academic(
-        self, query: str, max_results: int = 20, year_min: int | None = None
+        self, query: str, max_results: int = 20, year_min: int | None = None, user_id: int | None = None
     ) -> list[SearchResult]:
         """Academic paper search focused on scholarly sources."""
         self._seen_urls.clear()
@@ -811,7 +937,7 @@ class SmartSearch:
                 )
                 if year_min:
                     ops = ops.after(f"{year_min}-01-01")
-                results = self.google.search_with_operators("", operators=ops, limit=10)
+                results = self.google.search_with_operators(SearchData(query=query, max_results=max_results, user_id=user_id), operators=ops)
                 self._results_buffer.extend(
                     self._collect_from_engine_sync(f"academic_{site}", results, ResultType.ACADEMIC)
                 )
@@ -825,14 +951,14 @@ class SmartSearch:
         )[:max_results]
 
     def search_news(
-        self, query: str, max_results: int = 20, recent_days: int = 7
+        self, query: str, max_results: int = 20, recent_days: int = 7, user_id: int | None = None
     ) -> list[SearchResult]:
         """News-focused search with recency filter."""
         self._seen_urls.clear()
         self._results_buffer.clear()
 
         try:
-            news_results = self.ddg.search_news(query, limit=max_results)
+            news_results = self.ddg.search_news(SearchData(query=query, max_results=max_results, user_id=user_id))
             self._results_buffer.extend(
                 self._collect_from_engine_sync("ddg_news", news_results, ResultType.WEB)
             )
@@ -843,7 +969,7 @@ class SmartSearch:
             date_after = (datetime.now() - timedelta(days=recent_days)).strftime("%Y-%m-%d")
             try:
                 ops = GoogleSearchOperators(query).after(date_after)
-                results = self.google.search_with_operators("", operators=ops, limit=max_results)
+                results = self.google.search_with_operators(SearchData(query=query, max_results=max_results, user_id=user_id), operators=ops)
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("google_news", results, ResultType.WEB)
                 )
@@ -857,7 +983,7 @@ class SmartSearch:
         )[:max_results]
 
     def search_tech(
-        self, query: str, max_results: int = 20, include_github: bool = True
+        self, query: str, max_results: int = 20, include_github: bool = True, user_id: int | None = None
     ) -> list[SearchResult]:
         """Tech/developer-focused search prioritizing documentation and code repositories."""
         self._seen_urls.clear()
@@ -870,7 +996,7 @@ class SmartSearch:
         for site in tech_sites:
             try:
                 ops = GoogleSearchOperators(query).site(site)
-                results = self.google.search_with_operators("", operators=ops, limit=8)
+                results = self.google.search_with_operators(SearchData(query=query, max_results=8, user_id=user_id), operators=ops)
                 self._results_buffer.extend(
                     self._collect_from_engine_sync(f"tech_{site}", results, ResultType.WEB)
                 )
@@ -879,7 +1005,7 @@ class SmartSearch:
 
         try:
             tech_query = DuckDuckGoOperators.quick_tech_search(query)
-            results = self.ddg.search(tech_query, limit=max_results)
+            results = self.ddg.search(SearchData(tech_query, max_results=max_results, user_id=user_id))
             self._results_buffer.extend(
                 self._collect_from_engine_sync("ddg_tech", results, ResultType.WEB)
             )
@@ -891,15 +1017,27 @@ class SmartSearch:
         ]
 
     # Utility Methods
-    def _deep_crawl_top_results_sync(self, results: list[SearchResult]):
-        """Fetch full text for top results."""
+    async def _deep_crawl_top_results(self, results: list[SearchResult]):
+        """Fetch full text for top results — async version"""
         for r in results:
-            if r.result_type in ("web", "pdf", "wiki"):
-                try:
-                    for _ in self.web.scrape(r.url, max_depth=0, max_pages=1):
-                        break
-                except Exception as e:
-                    logger.debug(f"Failed to crawl {r.url}: {e}")
+            if r.result_type not in ("web", "pdf", "wiki"):
+                continue
+
+            try:
+                # We only want to scrape the starting page → max_depth=0, max_pages=1
+                scraped_urls = await self.web.scrape(
+                    start_url=r.url,
+                    max_depth=0,
+                    max_pages=1,
+                    skip_unchanged=True
+                )
+
+                # Optional: log how many pages were actually processed
+                # (usually 0 or 1 in this case)
+                logger.debug(f"Crawled {len(scraped_urls)} page(s) for {r.url}")
+
+            except Exception as e:
+                logger.debug(f"Failed to crawl {r.url}: {e}", exc_info=False)
 
     def get_full_texts(self, results: list[SearchResult]) -> dict[str, str]:
         """Return {url: plain_text} for already-crawled pages."""

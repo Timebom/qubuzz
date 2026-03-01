@@ -19,15 +19,42 @@ from typing import Any
 
 from seri_utils.config import settings
 from seri_utils.models import PageData
-from sqlalchemy import Column, Integer, String, Text, create_engine, func, select, update
+from sqlalchemy import (
+    Boolean,
+    Column,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    func,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, relationship, sessionmaker
 
 logger = logging.getLogger(__name__)
 
 Base = declarative_base()
 
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    username = Column(String(100), unique=True, index=True, nullable=False)
+    hashed_password = Column(String(255), nullable=False)
+    salt_b64 = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True)
+    timestamp = Column(Integer, nullable=False)
+
+    # Relationship
+    requests_link = relationship('UserRequestLink', back_populates="owner", cascade="all, delete-orphan")
+    tokens = relationship("Token", back_populates="owner", cascade="all, delete-orphan")
 
 class UserRequest(Base):
     __tablename__ = "user_requests"
@@ -37,6 +64,19 @@ class UserRequest(Base):
     data = Column(Text, nullable=False)
     timestamp = Column(Integer, nullable=False)
 
+    # relationship
+    user_links = relationship('UserRequestLink', back_populates="requests", cascade="all, delete-orphan")
+
+
+class UserRequestLink(Base):
+    __tablename__ = "user_link_requests"
+
+    request_id = Column(Integer, ForeignKey("user_requests.id", ondelete="CASCADE"), nullable=False, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, primary_key=True)
+
+    # Relationship
+    owner = relationship('User', back_populates="requests_link")
+    requests = relationship('UserRequest', back_populates="user_links")
 
 class CacheKey(Base):
     __tablename__ = "cache_keys"
@@ -80,6 +120,26 @@ class Dictionary(Base):
     license = Column(Text, nullable=True)
     timestamp = Column(Integer, nullable=False)
 
+class Token(Base):
+    """
+    Token model for storing all created tokens
+    One-to-Many relationship with User
+    """
+    __tablename__ = "tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    token = Column(String(256), unique=True, index=True, nullable=False)
+    token_hash = Column(String(64), unique=True, index=True, nullable=False)  # SHA256 hash of token
+    jti = Column(String(32), unique=True, index=True, nullable=False)  # JWT ID
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    token_type = Column(String(20), nullable=False, default="access")  # access, refresh
+    is_active = Column(Boolean, default=True, nullable=False)
+    is_revoked = Column(Boolean, default=False, nullable=True)
+    issued_at = Column(Integer, nullable=False)
+    expires_at = Column(Integer, nullable=False)
+    revoked_at = Column(Integer, nullable=True)
+
+    owner = relationship("User", back_populates="tokens")
 
 class SQLiteManager:
     """
@@ -87,11 +147,13 @@ class SQLiteManager:
     """
 
     def __init__(self, db_path: str | None = None):
-        db_path = settings.pages_db_path or db_path
+        db_path = db_path or settings.pages_db_path
         logger.info(f"Initializing SQLiteManager with path: {db_path}")
         self.engine = create_engine(f"sqlite:///{db_path}", echo=False)
         self.Session = sessionmaker(bind=self.engine)
         Base.metadata.create_all(self.engine)
+
+        self.session = self._get_session()
         logger.info(f"Database initialized at {db_path}")
 
     def _get_session(self) -> Session:
@@ -101,8 +163,51 @@ class SQLiteManager:
     def safe_load(json_str: str | None) -> list:
         return json.loads(json_str) if json_str else []
 
-    def save_request(self, source: str, query: str, data: str, **kwargs: Any) -> None:
-        """Save request with clean query and full params in cache key."""
+    def get_database(self):
+        """Database dependency for FastAPI"""
+        db = self._get_session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    def get_user_request_history(self, user_id: int, limit: int = 50) -> list[dict]:
+            """
+            Get recent requests for a specific user (FastAPI history endpoint).
+            Joins through the link table.
+            """
+            session = self._get_session()
+            try:
+                stmt = (
+                    select(UserRequest)
+                    .join(UserRequestLink)
+                    .where(UserRequestLink.user_id == user_id)
+                    .order_by(UserRequest.timestamp.desc())
+                    .limit(limit)
+                )
+                logs = session.execute(stmt).scalars().all()
+
+                return [
+                    {
+                        "id": log.id,
+                        "source": log.source,
+                        "query": log.query,
+                        "data": json.loads(log.data) if log.data else None, # type: ignore
+                        "timestamp": log.timestamp.isoformat()
+                    }
+                    for log in logs
+                ]
+            except Exception as e:
+                logger.warning(f"Failed to fetch user history: {e}")
+                return []
+            finally:
+                session.close()
+
+    def save_request(self, source: str, query: str, data: str, user_id: int | None = None ,**kwargs: Any) -> None:
+        """
+        Save request with clean query and full params in cache key.
+        for linking the users to user_request table we need user_id parameter.
+        """
         session = self._get_session()
         try:
             current_timestamp = int(datetime.now().timestamp())
@@ -111,7 +216,15 @@ class SQLiteManager:
             request = UserRequest(
                 source=source, query=query, data=data, timestamp=current_timestamp
             )
-            session.merge(request)
+            session.add(request)
+            session.flush()
+
+            if user_id is not None:
+                link = UserRequestLink(
+                    user_id=user_id,
+                    request_id=request.id
+                )
+                session.add(link)
 
             # Save full cache key
             cache_key_str = self._build_cache_key(source, query, **kwargs)
@@ -119,7 +232,7 @@ class SQLiteManager:
                 cache_key=cache_key_str,
                 source=source,
                 user_query=query,
-                metadata=json.dumps(kwargs) if kwargs else None,
+                datainfo=json.dumps(kwargs) if kwargs else None,
                 created_at=current_timestamp,
                 last_accessed=current_timestamp,
             )
@@ -395,8 +508,8 @@ class SQLiteManager:
         """Run VACUUM and ANALYZE."""
         try:
             with self.engine.connect() as conn:
-                conn.execute(func.vacuum())
-                conn.execute(func.analyze())
+                conn.execute(text("VACUUM"))
+                conn.execute(text("ANALYZE"))
             logger.info("Database optimized (VACUUM + ANALYZE)")
         except Exception as e:
             raise DatabaseError(f"Database optimization failed: {e}") from e
@@ -419,11 +532,9 @@ class SQLiteManager:
                 select(func.count()).select_from(Dictionary)
             ).scalar()
             # Approximate DB size
-            stats["db_size_bytes"] = session.execute(
-                select(func.page_count() * func.page_size()).select_from(
-                    func.pragma_page_count(), func.pragma_page_size()
-                )
-            ).scalar()
+            page_count = session.execute(text("PRAGMA page_count")).scalar()
+            page_size = session.execute(text("PRAGMA page_size")).scalar()
+            stats["db_size_bytes"] = (page_count or 0) * (page_size or 0)
             return stats
         except Exception as e:
             logger.warning(f"Failed to get stats: {e}")
@@ -440,3 +551,6 @@ class DatabaseError(Exception):
     """Raised when database operations fail."""
 
     pass
+
+
+get_db = SQLiteManager().get_database

@@ -87,6 +87,13 @@ class SettingsConfig:
         }
     )
 
+    # Security
+    secret_key: str = os.getenv("SECRET_KEY", "change-me-in-production")
+    encryption_key: str | None = os.getenv("ENCRYPTION_KEY")
+    jwt_secret: str = os.getenv("JWT_SECRET", "SOME-SECRET-KEY")
+    access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+    algorithm: str = os.getenv("ALGORITHM", "HS256")
+
     # YouTube, Google, Wikipedia, Wikidata...
     youtube_api_key: str | None = os.getenv("YOUTUBE_API_KEY")
     youtube_max_results: int = 10

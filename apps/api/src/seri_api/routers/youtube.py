@@ -22,7 +22,7 @@ async def search_youtube(
 
         return {
             "query": q,
-            "total_results": len(results),
+            "total_results": len(results["items"]),
             "results": results,
         }
 
@@ -30,7 +30,7 @@ async def search_youtube(
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.get("/youtube/video/{video_id}")
+@router.get("/youtube/video-details/{video_id}")
 @rate_limiter.limit()
 async def get_video_details(video_id: str):
     """Get detailed information about a specific video."""

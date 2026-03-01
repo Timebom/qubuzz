@@ -166,6 +166,7 @@ class SearchData:
     region: str = "us-en"
     page: int | None = 1
     backend: str | None = "auto"
+    user_id: int | None = None
 
 @dataclass
 class Phonetic:

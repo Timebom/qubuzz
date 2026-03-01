@@ -12,16 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import json
 import logging
 
 from bs4 import BeautifulSoup
 from seri_utils.config import SettingsConfig
 from seri_utils.constant import _EXTRACT_MAX_HTML_TEXT_LIMIT
 from seri_utils.error import ParsingError
-from seri_utils.utils import extract_text
+from seri_utils.utils import extract_text, is_text_html
 
-from .mark_parser import get_mark_parser
+from .html_to_markdown import html_to_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +32,7 @@ async def process_content(
     config: SettingsConfig
 ) -> dict:
     """
-    Process fetched content (HTML or PDF) and extract structured data.
+    Process fetched content (HTML) and extract structured data.
 
     Args:
         raw_bytes: Raw content bytes
@@ -64,23 +63,12 @@ async def process_content(
     if not final_url:
         raise ParsingError("Missing final_url for content processing", url="<unknown>")
 
-    if not isinstance(raw_bytes, bytes):
-        raise ParsingError(
-            f"raw_bytes must be bytes, got {type(raw_bytes).__name__}",
-            url=final_url
-        )
-
-    is_pdf = (
-        "application/pdf" in content_type.lower() or
-        final_url.lower().endswith(".pdf") or
-        raw_bytes[:4] == b'%PDF'
-    )
+    if not is_text_html(content_type):
+        logger.debug(f"Skipping non-HTML content: {content_type}")
+        raise ParsingError(f"Unsupported content type: {content_type}", url=final_url)
 
     try:
-        if is_pdf:
-            return await _process_pdf(raw_bytes, final_url, result)
-        else:
-            return await _process_html(raw_bytes, final_url, content_type, result)
+        return await _process_html(raw_bytes, final_url, content_type, result)
 
     except ParsingError:
         raise  # Re-raise parsing errors
@@ -88,62 +76,6 @@ async def process_content(
     except Exception as e:
         logger.error(f"Unexpected error processing content for {final_url}: {e}")
         raise ParsingError(f"Content processing failed: {e}", url=final_url) from e
-
-
-async def _process_pdf(raw_bytes: bytes, final_url: str, result: dict) -> dict:
-    """Process PDF content"""
-    try:
-        logger.debug(f"Processing PDF: {final_url}")
-
-        parser = get_mark_parser()
-
-        if parser is None:
-            raise ParsingError("PDF parser not available", url=final_url)
-
-        # Extract filename from URL for better context
-        filename = final_url.split("/")[-1] if "/" in final_url else "document.pdf"
-        if not filename.endswith(".pdf"):
-            filename += ".pdf"
-
-        parsed = parser.parse_bytes(raw_bytes, filename=filename)
-
-        if not parsed:
-            raise ParsingError("PDF parser returned empty result", url=final_url)
-
-        # Extract parsed data
-        result["title"] = parsed.get("title", "") or "PDF Document"
-        result["markdown"] = parsed.get("markdown", "")
-        result["plain_text"] = result["markdown"]  # For PDFs, markdown is the text
-
-        # Handle JSON structure
-        json_data = parsed.get("json") or parsed.get("json_structure")
-        if json_data:
-            try:
-                if isinstance(json_data, str):
-                    result["json_structure"] = json_data
-                else:
-                    result["json_structure"] = json.dumps(json_data)
-            except Exception as e:
-                logger.warning(f"Failed to serialize PDF JSON structure: {e}")
-
-        # Add metadata
-        page_count = parsed.get("page_count", 0)
-
-        logger.info(
-            f"[PDF] Parsed {final_url}: {len(result['plain_text'])} chars, "
-            f"{page_count} pages, title='{result['title']}'"
-        )
-
-        if parsed.get("error"):
-            logger.warning(f"PDF parsing had errors for {final_url}: {parsed['error']}")
-
-        return result
-
-    except Exception as e:
-        error_msg = f"PDF parsing failed for {final_url}: {type(e).__name__}: {e}"
-        logger.error(error_msg)
-        raise ParsingError(error_msg, url=final_url) from e
-
 
 async def _process_html(
     raw_bytes: bytes,
@@ -212,24 +144,22 @@ async def _process_html(
 
         # Optional: Try to enhance with markdown parser
         try:
-            parser = get_mark_parser()
-            if parser:
-                parsed_html = parser.parse_html(html_str, url=final_url)
+            md_content = html_to_markdown(
+                source=html_str,               # or str(soup) if you prefer already-parsed
+                base_url=final_url,
+                max_heading_level=4,
+                prefer_content_only=True
+            )
 
-                if parsed_html.get("markdown"):
-                    result["markdown"] = parsed_html["markdown"]
+            if md_content.strip():
+                result["markdown"] = md_content
+                logger.info(f"Generated markdown via html_to_markdown: {len(md_content):,} chars")
+            else:
+                logger.warning(f"html_to_markdown returned empty string for {final_url}")
 
-                json_data = parsed_html.get("json") or parsed_html.get("json_structure")
-                if json_data:
-                    try:
-                        if isinstance(json_data, str):
-                            result["json_structure"] = json_data
-                        else:
-                            result["json_structure"] = json.dumps(json_data)
-                    except Exception as e:
-                        logger.debug(f"Failed to serialize HTML JSON: {e}")
         except Exception as e:
-            logger.debug(f"Enhanced HTML parsing skipped for {final_url}: {e}")
+            logger.error(f"html_to_markdown failed for {final_url}: {e}", exc_info=True)
+            result["markdown"] = None   # or fallback = result["plain_text"]
 
         logger.info(
             f"[HTML] Parsed {final_url}: {len(result['plain_text'])} chars, "

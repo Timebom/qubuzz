@@ -241,7 +241,7 @@ class _DuckDuckGoBase:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], user_id: int | None = None, **kwargs) -> None:
         """
         Save data to cache.
 
@@ -255,7 +255,7 @@ class _DuckDuckGoBase:
             data["cached_at"] = datetime.now().isoformat()
 
             # SQLiteManager will auto-generate cache_key internally
-            self.db.save_request("duckduckgo", query, json.dumps(data), **kwargs)
+            self.db.save_request("duckduckgo", query, json.dumps(data), user_id=user_id, **kwargs)
             logger.debug(f"Cached: {query[:50]}")
 
         except Exception as e:
@@ -299,6 +299,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Maximum results (1-30).
                 region: Region code (us-en, uk-en, etc.).
                 backend: Search engine backend (duckduckgo, google, brave, etc.).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -377,7 +378,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
 
             # Save to cache with RAW query
             self._cache_save(
-                search_data.query, {"results": results, "query": full_query}, **cache_params
+                search_data.query, {"results": results, "query": full_query}, user_id=search_data.user_id, **cache_params
             )
             logger.info(f"[API] DuckDuckGo: {len(results)} results for: '{search_data.query}'")
             return results
@@ -399,6 +400,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Max results
                 region: Region code
                 backend: Search backend
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             operators: DuckDuckGoOperators instance with operators applied
 
@@ -418,6 +420,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 category=search_data.category,
                 region=search_data.region,
                 backend=search_data.backend,
+                user_id=search_data.user_id
             )
         )
 
@@ -432,6 +435,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Max results
                 region: Region code
                 backend: Search backend
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -490,7 +494,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     continue
 
             # Save with RAW query
-            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            self._cache_save(search_data.query, {"results": results}, user_id=search_data.user_id, **cache_params)
             logger.info(
                 f"[API] DuckDuckGo Images: {len(results)} results for: '{search_data.query}'"
             )
@@ -511,6 +515,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Max results
                 region: Region code
                 backend: Search backend
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -575,7 +580,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     continue
 
             # Save with RAW query
-            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            self._cache_save(search_data.query, {"results": results}, user_id=search_data.user_id, **cache_params)
             logger.info(
                 f"[API] DuckDuckGo Videos: {len(results)} results for: '{search_data.query}'"
             )
@@ -596,6 +601,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Max results
                 region: Region code
                 backend: Search backend
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -654,7 +660,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     continue
 
             # Save with RAW query
-            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            self._cache_save(search_data.query, {"results": results}, user_id=search_data.user_id, **cache_params)
             logger.info(f"[API] DuckDuckGo News: {len(results)} results for: '{search_data.query}'")
             return results
 
@@ -671,6 +677,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 query: Book search query (title, author, ISBN, etc.)
                 page: Page number for pagination
                 backend: Search backend (auto, google, etc.)
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -733,7 +740,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     continue
 
             # Save with RAW query
-            self._cache_save(search_data.query, {"results": results}, **cache_params)
+            self._cache_save(search_data.query, {"results": results}, user_id=search_data.user_id, **cache_params)
             logger.info(
                 f"[API] DuckDuckGo Books: {len(results)} results for: '{search_data.query}'"
             )
@@ -791,6 +798,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Maximum results (1-30).
                 region: Region code (us-en, uk-en, etc.).
                 backend: Search engine backend (duckduckgo, google, brave, etc.).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -806,6 +814,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     search_data.query,
                     category=search_data.category,
                     max_results=search_data.max_results,
+                    user_id=search_data.user_id
                 )
             )
         except (ScraperException, ValueError) as e:
@@ -846,6 +855,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                 max_results: Maximum results (1-30).
                 region: Region code (us-en, uk-en, etc.).
                 backend: Search engine backend (duckduckgo, google, brave, etc.).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -869,6 +879,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
                     category=search_data.category,
                     max_results=search_data.max_results or 10,
                     backend=search_data.backend or "duckduckgo",
+                    user_id=search_data.user_id
                 )
             )
         except ScraperException as e:

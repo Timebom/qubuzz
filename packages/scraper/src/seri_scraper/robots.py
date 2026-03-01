@@ -15,6 +15,7 @@
 import asyncio
 import logging
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
@@ -160,7 +161,7 @@ async def acan_fetch(
         if robots_url in _robots_cache:
             rp = _robots_cache[robots_url]
             try:
-                allowed = rp.can_fetch(user_agent=user_agent, url=url)
+                allowed = rp.can_fetch(useragent=user_agent, url=url)
                 logger.debug(f"Cache hit for robots.txt: {robots_url} -> {allowed}")
                 return allowed
             except Exception as e:
@@ -188,7 +189,7 @@ async def acan_fetch(
                     logger.debug(f"No robots.txt found for {parsed.netloc} (404)")
                     # Cache the empty parser so we don't retry
                     async with _robots_cache_lock:
-                        _manage_cache_size()
+                        await _manage_cache_size_safe()
                         _robots_cache[robots_url] = rp
                     return True
 
@@ -208,7 +209,7 @@ async def acan_fetch(
                     logger.debug(f"HTTP {response.status} for robots.txt at {robots_url}")
                     # Cache and fail-open
                     async with _robots_cache_lock:
-                        _manage_cache_size()
+                        await _manage_cache_size_safe()
                         _robots_cache[robots_url] = rp
                     return True
 
@@ -218,7 +219,7 @@ async def acan_fetch(
 
             # Store in async cache
             async with _robots_cache_lock:
-                _manage_cache_size()
+                await _manage_cache_size_safe()
                 _robots_cache[robots_url] = rp
 
             allowed = rp.can_fetch(useragent=user_agent, url=url)
@@ -271,6 +272,11 @@ def _manage_cache_size():
         del _robots_cache[oldest]
         logger.debug(f"Evicted old robots.txt cache entry: {oldest}")
 
+async def _manage_cache_size_safe():
+    async with _robots_cache_lock:
+        while len(_robots_cache) >= _MAX_CACHE_SIZE:
+            _robots_cache.popitem(last=False) # Efficiently removes the oldest entry
+        logger.debug("Evicted old robots.txt cache entry")
 
 def clear_robots_cache():
     """Clear the robots.txt cache (useful for testing)"""

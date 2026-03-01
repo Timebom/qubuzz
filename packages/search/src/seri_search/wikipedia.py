@@ -154,7 +154,7 @@ class WikipediaSearch:
             logger.debug(f"Cache retrieval error: {e}")
             return None
 
-    def _cache_save(self, query: str, data: dict[str, Any], **kwargs) -> None:
+    def _cache_save(self, query: str, data: dict[str, Any], user_id: int | None = None, **kwargs) -> None:
         """
         Save data to cache.
 
@@ -168,7 +168,7 @@ class WikipediaSearch:
             data["cached_at"] = datetime.now().isoformat()
 
             # SQLiteManager will auto-generate cache_key internally
-            self.db.save_request("wikipedia", query, json.dumps(data), **kwargs)
+            self.db.save_request("wikipedia", query, json.dumps(data), user_id=user_id, **kwargs)
             logger.debug(f"Cached: {query[:50]}")
 
         except Exception as e:
@@ -204,24 +204,25 @@ class WikipediaSearch:
             return prefix
         return query
 
-    def _get_page_key(self, title: str | None, pageid: int | None) -> str:
+    def _get_page_key(self, title: str | None, pageid: int | None, type: str) -> str:
         """
         Generate a cache query key from title or pageid.
 
         Args:
             title: Page title
             pageid: Page ID
+            type: which method used
 
         Returns:
-            str: 'title:Title' or 'pageid:12345'
+            str: 'title:Title_type:Type' or 'pageid:12345_type:Type'
 
         Raises:
             ValueError: If neither title nor pageid is provided
         """
         if title:
-            return f"title:{title}"
+            return f"title:{title}_type:{type}"
         elif pageid is not None:
-            return f"pageid:{pageid}"
+            return f"pageid:{pageid}_type:{type}"
         raise ValueError("Either title or pageid must be provided")
 
     def _make_api_request(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -298,6 +299,7 @@ class WikipediaSearch:
                 query: Search terms (non-empty string).
                 category: One of: books, entertainment, games, history, other.
                 max_results: Max results to return (1-50, default 10).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
 
         Returns:
@@ -410,7 +412,7 @@ class WikipediaSearch:
 
             # Save to cache with RAW query
             self._cache_save(
-                search_data.query, {"results": results, "query": search_query}, **cache_params
+                search_data.query, {"results": results, "query": search_query}, user_id=search_data.user_id, **cache_params
             )
             logger.info(
                 f"Wikipedia [{category}] found {len(results)} results for: '{search_data.query}'"
@@ -456,6 +458,7 @@ class WikipediaSearch:
         title: str | None = None,
         pageid: int | None = None,
         sentences: int = 5,
+        user_id: int | None = None
     ) -> str:
         """
         Get a plain text summary (introduction) of a Wikipedia article.
@@ -464,6 +467,7 @@ class WikipediaSearch:
             title: Page title (e.g., "Python (programming language)")
             pageid: Page ID (e.g., 23862)
             sentences: Number of sentences in the summary (1-10, default 5)
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             str: Plain text summary
@@ -481,7 +485,7 @@ class WikipediaSearch:
         if sentences < 1 or sentences > _MAX_SENTENCE_LIMIT:
             raise ValueError("sentences must be between 1 and 10")
 
-        query_key = self._get_page_key(title, pageid)
+        query_key = self._get_page_key(title, pageid, type="summary")
 
         cache_params = {
             "kind": "summary",
@@ -523,7 +527,7 @@ class WikipediaSearch:
                 logger.info(f"No summary available for: {query_key}")
                 summary = ""
 
-            self._cache_save(query_key, {"summary": summary}, **cache_params)
+            self._cache_save(query_key, {"summary": summary}, user_id=user_id, **cache_params)
             logger.info(f"Wikipedia summary fetched for: '{query_key}'")
             return summary
 
@@ -534,6 +538,7 @@ class WikipediaSearch:
         self,
         title: str | None = None,
         pageid: int | None = None,
+        user_id: int | None = None,
     ) -> str:
         """
         Get the full plain text content of a Wikipedia article.
@@ -541,6 +546,7 @@ class WikipediaSearch:
         Args:
             title: Page title (e.g., "Python (programming language)")
             pageid: Page ID (e.g., 23862)
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             str: Full plain text article content
@@ -555,7 +561,7 @@ class WikipediaSearch:
             >>> article = wiki.get_article(title="Python (programming language)")
             >>> print(article[:100])
         """
-        query_key = self._get_page_key(title, pageid)
+        query_key = self._get_page_key(title, pageid, type="article")
 
         cache_params = {
             "kind": "article",
@@ -594,7 +600,7 @@ class WikipediaSearch:
                 logger.info(f"No article content available for: {query_key}")
                 article = ""
 
-            self._cache_save(query_key, {"article": article}, **cache_params)
+            self._cache_save(query_key, {"article": article}, user_id=user_id, **cache_params)
             logger.info(f"Wikipedia article fetched for: '{query_key}'")
             return article
 
@@ -606,6 +612,7 @@ class WikipediaSearch:
         title: str | None = None,
         pageid: int | None = None,
         limit: int = 50,
+        user_id: int | None = None
     ) -> list[str]:
         """
         Get the list of categories for a Wikipedia article.
@@ -614,6 +621,7 @@ class WikipediaSearch:
             title: Page title (e.g., "Python (programming language)")
             pageid: Page ID (e.g., 23862)
             limit: Max categories to return (default 50)
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             List[str]: Category names (without 'Category:' prefix)
@@ -631,7 +639,7 @@ class WikipediaSearch:
         if limit < 1:
             raise ValueError("limit must be at least 1")
 
-        query_key = self._get_page_key(title, pageid)
+        query_key = self._get_page_key(title, pageid, type="categories")
 
         cache_params = {
             "kind": "categories",
@@ -676,7 +684,7 @@ class WikipediaSearch:
             if not categories:
                 logger.info(f"No categories found for: {query_key}")
 
-            self._cache_save(query_key, {"categories": categories}, **cache_params)
+            self._cache_save(query_key, {"categories": categories}, user_id=user_id, **cache_params)
             logger.info(f"Wikipedia categories fetched for: '{query_key}' ({len(categories)})")
             return categories
 
@@ -687,6 +695,7 @@ class WikipediaSearch:
             self,
             title: str | None = None,
             pageid: int | None = None,
+            user_id: int | None = None,
         ) -> list[dict[str, Any]]:
             """
             Get the list of sections in a Wikipedia article.
@@ -694,6 +703,7 @@ class WikipediaSearch:
             Args:
                 title: Page title (e.g., "Python (programming language)")
                 pageid: Page ID (e.g., 23862)
+                user_id: Whether to store a perticular request to the affiliated user.
 
             Returns:
                 List[dict]: Sections with keys: index, level, title, etc.
@@ -708,7 +718,7 @@ class WikipediaSearch:
                 >>> sections = wiki.get_sections_list(title="Python (programming language)")
                 >>> print(sections[0]["title"])
             """
-            query_key = self._get_page_key(title, pageid)
+            query_key = self._get_page_key(title, pageid, type="section_list")
 
             cache_params = {
                 "kind": "sections_list",
@@ -745,7 +755,7 @@ class WikipediaSearch:
                 if not sections:
                     logger.info(f"No sections found for: {query_key}")
 
-                self._cache_save(query_key, {"sections": sections}, **cache_params)
+                self._cache_save(query_key, {"sections": sections}, user_id=user_id, **cache_params)
                 logger.info(f"Wikipedia sections list fetched for: '{query_key}' ({len(sections)})")
                 return sections
 
@@ -758,6 +768,7 @@ class WikipediaSearch:
         pageid: int | None = None,
         section_title: str | None = None,
         section_index: int | None = None,
+        user_id: int | None = None,
     ) -> str:
         """
         Get the plain text content of a specific section in a Wikipedia article.
@@ -767,6 +778,7 @@ class WikipediaSearch:
             pageid: Page ID (e.g., 23862)
             section_title: Section title (e.g., "History") - will lookup index if provided
             section_index: Section index (e.g., 1) - use this or section_title
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             str: Plain text section content
@@ -784,7 +796,7 @@ class WikipediaSearch:
         if section_title is None and section_index is None:
             raise ValueError("Either section_title or section_index must be provided")
 
-        query_key = self._get_page_key(title, pageid)
+        query_key = self._get_page_key(title, pageid, type="section")
 
         cache_params = {
             "kind": "section",
@@ -839,7 +851,7 @@ class WikipediaSearch:
             soup = BeautifulSoup(html, "html.parser")
             plain_text = soup.get_text(separator="\n", strip=True)
 
-            self._cache_save(query_key, {"section": plain_text}, **cache_params)
+            self._cache_save(query_key, {"section": plain_text}, user_id=user_id, **cache_params)
             logger.info(f"Wikipedia section fetched for: '{query_key}' (index {section_index})")
             return plain_text
 
@@ -850,6 +862,7 @@ class WikipediaSearch:
         self,
         title: str | None = None,
         pageid: int | None = None,
+        user_id: int | None = None
     ) -> dict[str, str]:
         """
         Extract the infobox as a dictionary from a Wikipedia article.
@@ -857,6 +870,7 @@ class WikipediaSearch:
         Args:
             title: Page title (e.g., "Python (programming language)")
             pageid: Page ID (e.g., 23862)
+            user_id: Whether to store a perticular request to the affiliated user.
 
         Returns:
             dict[str, str]: Infobox key-value pairs
@@ -871,7 +885,9 @@ class WikipediaSearch:
             >>> infobox = wiki.get_infobox(title="Albert Einstein")
             >>> print(infobox.get("Born"))
         """
-        query_key = self._get_page_key(title, pageid)
+        if title:
+            title = quote(title.replace(' ', '_'))
+        query_key = self._get_page_key(title, pageid, type="infobox")
 
         cache_params = {
             "kind": "infobox",
@@ -920,16 +936,145 @@ class WikipediaSearch:
                 th = tr.find("th")
                 td = tr.find("td")
                 if th and td:
-                    key = th.get_text(strip=True).replace("\n", " ")
-                    value = td.get_text(strip=True, separator=" ").replace("\n", " ")
+                    key = th.get_text(strip=True).replace("\n", " ").lower().replace("\xa0", " ").replace(" ", "_")
+                    value = td.get_text(strip=True, separator=" ").replace("\n", " ").replace("\xa0", " ")
+                    if key == "website":
+                        alink = td.find("a")
+                        if alink and (href := alink.get("href")) and isinstance(href, str):
+                            href = href.strip()
+                            if href and href.startswith("//"):
+                                value = "https:" + href
+                            elif href and not href.startswith(("http://", "https://")):
+                                value = "https://" + href.lstrip("/")
+                            else:
+                                value = href
                     data_dict[key] = value
 
-            self._cache_save(query_key, {"infobox": data_dict}, **cache_params)
+            img_cell = infobox.find("td", class_="infobox-image")
+            if img_cell:
+                img_tag = img_cell.find("img")
+                if img_tag is not None:
+                    src = img_tag.get("src")
+                    if isinstance(src, str) and src is not None:
+                        if src.startswith("//"):
+                            data_dict["image_url"] = "https:" + src
+                        elif src.startswith(("http://", "https://")):
+                            data_dict["image_url"] = src
+                    else:
+                        data_dict["image_url"] = None
+                else:
+                    data_dict["image_url"] = None
+            # add official link for wikipedia
+            data_dict["source_url"] = f"https://en.wikipedia.org/wiki/{title or pageid}"
+            self._cache_save(query_key, {"infobox": data_dict}, user_id=user_id, **cache_params)
             logger.info(f"Wikipedia infobox fetched for: '{query_key}' ({len(data_dict)} fields)")
             return data_dict
 
         except Exception:
             raise
+
+    def get_infobox_with_summary(
+        self,
+        title: str | None = None,
+        pageid: int | None = None,
+        user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Extract the infobox as a dictionary and a short plain-text summary (lead section)
+        from a Wikipedia article.
+
+        Args:
+            title: Page title (e.g., "Python (programming language)")
+            pageid: Page ID (e.g., 23862)
+
+        Returns:
+            dict[str, Any]: {
+                "infobox": dict[str, str],     # key-value pairs from infobox
+                "summary": str                 # plain text lead section summary
+            }
+            Empty values if nothing was found.
+
+        Raises:
+            ValueError: If neither title nor pageid provided
+            ScraperException: If API request or parsing fails
+            APIQuotaExceeded: If rate limited
+
+        Example:
+            >>> wiki = WikipediaSearch()
+            >>> result = wiki.get_infobox(title="Albert Einstein")
+            >>> print(result["infobox"].get("Born"))
+            >>> print(result["summary"][:150] + "...")
+        """
+        if not title and pageid is None:
+            raise ValueError("Either title or pageid must be provided")
+        if title:
+            title = quote(title.replace(' ', '_'))
+        query_key = self._get_page_key(title, pageid, type="infobox_with_summary")
+        print(query_key)
+        cache_params = {
+            "kind": "infobox_with_summary",  # ← changed kind so it doesn't collide with old cache
+        }
+
+        if self._is_cache_valid(query_key, **cache_params):
+            cached = self._cache_get(query_key, **cache_params)
+            if cached:
+                logger.info(f"[CACHE] Wikipedia infobox + summary: '{query_key}'")
+                return cached.get("data", {"infobox": {}, "summary": ""})
+
+        # API parameters — fetch BOTH parsed HTML (for infobox) and plain-text extract
+        params = {
+            "action": "query",
+            "prop": "extracts",  # extracts = summary, pageimages optional bonus
+            "exintro": True,                # only lead section
+            "explaintext": True,            # plain text, no wiki markup
+            "exsentences": 5,               # ≈ first 4–6 sentences (adjust 3–10 as needed)
+            "format": "json",
+            # "redirects": 1,                 # follow redirects
+        }
+
+        if title:
+            params["titles"] = title
+        else:
+            params["pageids"] = pageid
+
+        try:
+            data = self._make_api_request(params)
+
+            pages = data.get("query", {}).get("pages", {})
+            if not pages:
+                raise ScraperException("No page found in response")
+
+            page = next(iter(pages.values()))
+
+            # Handle missing / invalid page
+            if "missing" in page or "invalid" in page:
+                logger.info(f"Page not found for: {query_key}")
+                result = {"infobox": {}, "summary": ""}
+                # self._cache_save(query_key, {"data": result}, **cache_params)
+                return result
+
+            # 1. Plain-text summary from TextExtracts
+            summary = page.get("extract", "").strip()
+
+            infobox_dict = self.get_infobox(title=title, pageid=page)
+            result = {
+                "infobox": infobox_dict,
+                "summary": summary or ""   # fallback if extract missing
+            }
+
+            self._cache_save(query_key, {"data": result}, user_id=user_id, **cache_params)
+            logger.info(
+                f"Wikipedia infobox + summary fetched for: '{query_key}' "
+                f"({len(infobox_dict)} infobox fields, {len(summary)} chars summary)"
+            )
+
+            return result
+
+        except APIQuotaExceeded:
+            raise
+        except Exception as e:
+            logger.error(f"Error fetching infobox + summary for {query_key}: {e}")
+            raise ScraperException(f"Failed to fetch infobox + summary: {e}") from e
 
     def search_and_crawl(
         self,
@@ -945,6 +1090,7 @@ class WikipediaSearch:
                 query: Search terms (non-empty string).
                 category: One of: books, entertainment, games, history, other.
                 max_results: Max results to return (1-50, default 10).
+                user_id: Whether to store a perticular request to the affiliated user.
             )
             scraper: WebScraper instance (creates new one if None)
             max_crawl: Maximum URLs to crawl
@@ -961,6 +1107,7 @@ class WikipediaSearch:
                     query=search_data.query,
                     category=search_data.category,
                     max_results=search_data.max_results or 10,
+                    user_id=search_data.user_id
                 )
             )
         except APIQuotaExceeded as e:
