@@ -44,6 +44,22 @@ class UserResponse(BaseModel):
     is_active: bool
     token: str | None = None
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+    new_password: str
+
+class ForgotUsernameRequest(BaseModel):
+    email: str
+    password: str
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+    success: bool
+
+class ForgotUsernameResponse(BaseModel):
+    message: str
+    username: str | None = None   # only returned if found
+
 # Token Request Schemas
 class TokenCreateRequest(BaseModel):
     """Schema for token creation request"""

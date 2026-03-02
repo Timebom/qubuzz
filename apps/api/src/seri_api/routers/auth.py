@@ -12,6 +12,10 @@ from sqlalchemy.orm import Session
 
 # Model imports
 from seri_api.models import (
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
+    ForgotUsernameRequest,
+    ForgotUsernameResponse,
     TokenRevokeResponse,
     TokenVerifyResponse,
     UserCreate,
@@ -34,7 +38,7 @@ router = APIRouter()
 # JWT settings
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(
     user_data: UserCreate,
     db: Session = Depends(get_db)
@@ -99,7 +103,7 @@ async def register_user(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Registration failed") from e
 
-@router.post("/login")
+@router.post("/auth/login")
 async def login_user(
     user_credentials: UserLogin,
     db: Session = Depends(get_db)
@@ -143,7 +147,7 @@ async def login_user(
         logger.error(f"Error during login: {str(e)}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Login failed") from e
 
-@router.get("/current-user-info", response_model=UserResponse)
+@router.get("/auth/current-user-info", response_model=UserResponse)
 async def get_current_user_info(
     current_user: User = Depends(token_manager.get_current_user)
 ) -> UserResponse:
@@ -156,7 +160,7 @@ async def get_current_user_info(
         is_active=current_user.is_active, # type: ignore
     )
 
-@router.put("/update-current-user", response_model=UserResponse)
+@router.put("/auth/update-current-user", response_model=UserResponse)
 async def update_current_user(
     email: str | None = None,
     current_password: str | None = None,
@@ -220,7 +224,7 @@ async def update_current_user(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update profile") from e
 
-@router.post("/logout", response_model=TokenVerifyResponse)
+@router.post("/auth/logout", response_model=TokenVerifyResponse)
 async def logout_user(current_user: User = Depends(token_manager.get_current_user), token: str = Depends(token_manager.get_current_user_token)) -> TokenRevokeResponse:
     """Logout user (client should discard the token)"""
     result = token_manager.discard_token(token)
@@ -236,7 +240,7 @@ async def logout_user(current_user: User = Depends(token_manager.get_current_use
 
     return result
 
-@router.delete("/delete-current-user", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/auth/delete-current-user", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_current_user(
     password: str,
     db: Session = Depends(get_db),
@@ -270,3 +274,108 @@ def get_user_token(
     token: str = Depends(token_manager.get_current_user_token)
 ):
     return {"token":token}
+
+@router.post("/auth/forgot-password", response_model=ForgotPasswordResponse)
+async def forget_password(
+    forgot_credentials: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    VERY BASIC password reset:
+    - If email exists → immediately change password
+    - No token, no email — for internal/testing use only!
+    """
+    try:
+        user = db.query(User).filter(User.email == forgot_credentials.email).first()
+
+        if not user:
+            # Same message for security (don't leak existence)
+            return ForgotPasswordResponse(
+                message="If an account with this email exists, the password has been updated.",
+                success=False
+            )
+
+        if not user.is_active: # type: ignore
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Account is inactive."
+            )
+
+        # Validate new password
+        validated_password = UserValidators.validate_password(forgot_credentials.new_password)
+
+        # Hash & update
+        hashed_password, salt64 = encryption_service.hash_password(validated_password)
+        user.hashed_password = hashed_password # type: ignore
+        user.salt_b64 = salt64 # type: ignore
+
+        db.commit()
+        db.refresh(user)
+
+        logger.info(f"Password reset (basic) for user: {user.username}")
+
+        return ForgotPasswordResponse(
+            message="If an account with this email exists, the password has been updated.",
+            success=True
+        )
+
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except Exception as e:
+        logger.error(f"Error in basic forgot-password: {str(e)}")
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Operation failed"
+        ) from e
+
+@router.post("/auth/forgot-username", response_model=ForgotUsernameResponse)
+async def forget_username(
+    forgot_credentials: ForgotUsernameRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    VERY BASIC username reminder:
+    - If email exists → return the username in response
+    - Verify password → for returning the username of valid user
+    - No email sending
+    """
+    try:
+        user = db.query(User).filter(User.email == forgot_credentials.email).first()
+
+        if not user:
+            return ForgotUsernameResponse(
+                message="No account found with this email.",
+                username=None
+            )
+
+        if not encryption_service.verify_password(forgot_credentials.password, str(user.hashed_password), str(user.salt_b64)):
+            return ForgotUsernameResponse(
+                message="Unable to verify your identity. Username cannot be provided.",
+                username=None
+            )
+
+        if not user.is_active: # type: ignore
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Account is inactive."
+            )
+
+
+        logger.info(f"Username revealed (basic) for email: {forgot_credentials.email}")
+
+        return ForgotUsernameResponse(
+            message="Username found.",
+            username=user.username # type: ignore
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in forgot-username: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Operation failed"
+        ) from e

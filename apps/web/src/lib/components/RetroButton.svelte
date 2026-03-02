@@ -1,5 +1,5 @@
 <script lang="ts">
-	let { type = 'default', onclick, children } = $props();
+	let { type = 'default', onclick, children, disabled = false, cls = '' } = $props();
 
 	const colors: { [key: string]: string } = {
 		red: 'border-retro-red text-retro-red',
@@ -10,6 +10,6 @@
 	};
 </script>
 
-<button class="retro-btn {colors[type]}" {onclick}>
+<button class="retro-btn {colors[type]} {cls}" {onclick} {disabled}>
 	{@render children()}
 </button>

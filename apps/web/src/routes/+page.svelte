@@ -13,7 +13,6 @@
 	import { searchStore } from '$lib/stores/search.svelte';
 	import { youtubeStore } from '$lib/stores/youtube.svelte';
 	import { wikipediaStore } from '$lib/stores/wikipedia.svelte';
-	import { mathStore } from '$lib/stores/math.svelte';
 
 	let isMenuOpen = $state(false);
 	let dictionaryMode = $state(false);
