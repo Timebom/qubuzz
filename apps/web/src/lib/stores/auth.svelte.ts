@@ -10,12 +10,21 @@ export interface User {
 	is_active: boolean;
 }
 
+export interface HistoryItem {
+	id: number;
+	source: string;
+	query: string;
+	data: any;
+	timestamp: number;
+}
+
 export interface AuthState {
 	user: User | null;
 	token: string | null;
 	isAuthenticated: boolean;
 	loading: boolean;
 	error: string | null;
+	history: HistoryItem[];
 }
 
 export const authStore = (() => {
@@ -28,7 +37,8 @@ export const authStore = (() => {
 		token: savedToken,
 		isAuthenticated: !!savedToken,
 		loading: false,
-		error: null
+		error: null,
+		history: []
 	});
 	/**
 	 * Helper to update local storage and state simultaneously
@@ -199,6 +209,37 @@ export const authStore = (() => {
 		}
 	}
 
+	/**
+	 * GET /history
+	 * Fetches user search history from the backend
+	 */
+	async function getHistory(limit: number = 50) {
+		if (!state.token) return;
+
+		state.loading = true;
+		state.error = null;
+		try {
+			const response = await fetch(`${baseUrl}/auth/history?limit=${limit}`, {
+				method: 'GET',
+				headers: {
+					'Content-Type': 'application/json',
+					Authorization: `Bearer ${state.token}`
+				}
+			});
+
+			const data = await response.json();
+			if (!response.ok) throw new Error(data.detail || 'Failed to fetch history');
+
+			state.history = data.results;
+			return data;
+		} catch (e: any) {
+			state.error = e.message;
+			throw e;
+		} finally {
+			state.loading = false;
+		}
+	}
+
 	return {
 		get user() {
 			return state.user;
@@ -215,11 +256,15 @@ export const authStore = (() => {
 		get error() {
 			return state.error;
 		},
+		get history() {
+			return state.history;
+		},
 		login,
 		register,
 		logout,
 		verifyToken,
 		forgotPassword,
-		forgotUsername
+		forgotUsername,
+		getHistory
 	};
 })();

@@ -34,12 +34,13 @@ class SearchRequest(BaseModel):
         default=None,
         description="Specific sources to search (google, wikipedia, youtube, duckduckgo)",
     )
+    user_id: int | None = Field(default=None, ge=1)
 
 class PageContentRequest(BaseModel):
     """Request body for content fetching endpoints."""
-    url: str = Field(..., min_length=8, max_length=2048, description="URL of the page to fetch")
-    prefer_markdown: bool = Field(default=True, description="Prefer markdown over plain text when available")
-    timeout_sec: int = Field(default=18, ge=8, le=45, description="Maximum time to wait for fetch & parse")
+    url: str
+    prefer_markdown: bool = True
+    timeout_sec: int = 18
 
 
 class PageContentResponse(BaseModel):
@@ -60,6 +61,7 @@ class PageContentResponse(BaseModel):
 async def search_get(
     q: str = Query(..., min_length=1, max_length=500, description="Search query"),
     max_results: int = Query(default=10, ge=1, le=100),
+    user_id: int | None = None
 ) -> SearchResponse:
     """
     Unified search across all configured sources.
@@ -73,6 +75,7 @@ async def search_get(
         results = await searcher.smart_search(
             query=q,
             max_results=max_results,
+            user_id=user_id
         )
 
         execution_time = time.time() - start_time
@@ -97,7 +100,8 @@ async def search_get(
 async def advance_search(
     q: str = Query(..., min_length=1, max_length=500, description="Search query"),
     max_results: int = Query(default=10, ge=1, le=100),
-    use_ranking: bool = True
+    use_ranking: bool = True,
+    user_id: int | None = None
 ) -> SearchResponse:
     """
     Unified advanced search that rerank the result across all configured sources.
@@ -112,7 +116,8 @@ async def advance_search(
         results = await searcher.advanced_smart_search(
             query=q,
             max_results=max_results,
-            use_ranking=use_ranking
+            use_ranking=use_ranking,
+            user_id=user_id
         )
 
         execution_time = time.time() - start_time
@@ -134,15 +139,15 @@ async def advance_search(
 
 @router.post("/search")
 @rate_limiter.limit()
-async def search_post(request: SearchRequest) -> SearchResponse:
+async def search_post(user_search: SearchRequest) -> SearchResponse:
     """
     POST version of search endpoint for complex queries.
 
-    Allows more structured search parameters via request body.
+    Allows more structured search parameters via user_search body.
     """
     return await search_get(
-        q=request.query,
-        max_results=request.max_results,
+        q=user_search.query,
+        max_results=user_search.max_results,
     )
 
 

@@ -3,11 +3,11 @@ from fastapi import APIRouter, HTTPException
 from seri_db.cache_manager import CacheManager
 from seri_utils.rate_limit import RateLimiter
 
-router = APIRouter()
+router = APIRouter(prefix="/cache", tags=["Cache"])
 rate_limiter = RateLimiter()
 
 
-@router.get("/cache/info")
+@router.get("/info")
 @rate_limiter.limit()
 async def get_cache_info():
     """Get detailed cache statistics."""
@@ -20,7 +20,7 @@ async def get_cache_info():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.post("/cache/clear")
+@router.post("/clear")
 @rate_limiter.limit()
 async def clear_cache():
     """Clear all cached data (requires authentication in production)."""
@@ -33,7 +33,7 @@ async def clear_cache():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.post("/cache/vacuum")
+@router.post("/vacuum")
 @rate_limiter.limit()
 async def vacuum_cache():
     """Optimize database with VACUUM and ANALYZE."""

@@ -193,7 +193,7 @@ class SQLiteManager:
                         "source": log.source,
                         "query": log.query,
                         "data": json.loads(log.data) if log.data else None, # type: ignore
-                        "timestamp": log.timestamp.isoformat()
+                        "timestamp": log.timestamp
                     }
                     for log in logs
                 ]
@@ -552,5 +552,5 @@ class DatabaseError(Exception):
 
     pass
 
-
-get_db = SQLiteManager().get_database
+manager = SQLiteManager()
+get_db = manager.get_database

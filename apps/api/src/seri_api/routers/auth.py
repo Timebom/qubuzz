@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 
 # Database imports
-from seri_db.sqlite_manager import User, get_db
+from seri_db.sqlite_manager import User, get_db, manager
 
 # Configuration
 from seri_utils.config import settings
@@ -16,6 +16,8 @@ from seri_api.models import (
     ForgotPasswordResponse,
     ForgotUsernameRequest,
     ForgotUsernameResponse,
+    RequestHistoryItem,
+    RequestHistoryResponse,
     TokenRevokeResponse,
     TokenVerifyResponse,
     UserCreate,
@@ -33,12 +35,12 @@ token_manager = create_token_manager()
 logger = logging.getLogger(__name__)
 encryption_service = get_encryption_service()
 
-router = APIRouter()
+router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # JWT settings
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 
-@router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(
     user_data: UserCreate,
     db: Session = Depends(get_db)
@@ -103,7 +105,7 @@ async def register_user(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Registration failed") from e
 
-@router.post("/auth/login")
+@router.post("/login")
 async def login_user(
     user_credentials: UserLogin,
     db: Session = Depends(get_db)
@@ -147,7 +149,7 @@ async def login_user(
         logger.error(f"Error during login: {str(e)}")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Login failed") from e
 
-@router.get("/auth/current-user-info", response_model=UserResponse)
+@router.get("/current-user-info", response_model=UserResponse)
 async def get_current_user_info(
     current_user: User = Depends(token_manager.get_current_user)
 ) -> UserResponse:
@@ -160,7 +162,7 @@ async def get_current_user_info(
         is_active=current_user.is_active, # type: ignore
     )
 
-@router.put("/auth/update-current-user", response_model=UserResponse)
+@router.put("/update-current-user", response_model=UserResponse)
 async def update_current_user(
     email: str | None = None,
     current_password: str | None = None,
@@ -224,7 +226,7 @@ async def update_current_user(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update profile") from e
 
-@router.post("/auth/logout", response_model=TokenVerifyResponse)
+@router.post("/logout", response_model=TokenVerifyResponse)
 async def logout_user(current_user: User = Depends(token_manager.get_current_user), token: str = Depends(token_manager.get_current_user_token)) -> TokenRevokeResponse:
     """Logout user (client should discard the token)"""
     result = token_manager.discard_token(token)
@@ -240,7 +242,7 @@ async def logout_user(current_user: User = Depends(token_manager.get_current_use
 
     return result
 
-@router.delete("/auth/delete-current-user", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/delete-current-user", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_current_user(
     password: str,
     db: Session = Depends(get_db),
@@ -275,7 +277,7 @@ def get_user_token(
 ):
     return {"token":token}
 
-@router.post("/auth/forgot-password", response_model=ForgotPasswordResponse)
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
 async def forget_password(
     forgot_credentials: ForgotPasswordRequest,
     db: Session = Depends(get_db),
@@ -331,7 +333,7 @@ async def forget_password(
             detail="Operation failed"
         ) from e
 
-@router.post("/auth/forgot-username", response_model=ForgotUsernameResponse)
+@router.post("/forgot-username", response_model=ForgotUsernameResponse)
 async def forget_username(
     forgot_credentials: ForgotUsernameRequest,
     db: Session = Depends(get_db),
@@ -379,3 +381,32 @@ async def forget_username(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Operation failed"
         ) from e
+
+@router.get("/history", response_model=RequestHistoryResponse)
+async def get_search_history(
+    limit: int = 50,
+    current_user: User = Depends(token_manager.get_current_user),
+):
+    try:
+        # Call the existing method from SQLiteManager
+        history_list = manager.get_user_request_history(user_id=current_user.id, limit=limit)
+
+        items = [
+            RequestHistoryItem(
+                id=item['id'],
+                source=item['source'],
+                query=item["query"],
+                data=item['data'],
+                timestamp=item['timestamp']
+            ) for item in history_list
+        ]
+
+        return RequestHistoryResponse(
+            results=items,
+            total=len(items),
+            limit=limit
+        )
+
+    except Exception as e:
+        logger.error(f"Error fetching user history for {current_user.username}: {str(e)}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve search history") from e

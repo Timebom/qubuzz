@@ -1,7 +1,7 @@
 """
 Dictionary lookup endpoints using DictionarySearch.
 """
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 from seri_tools import DictionarySearch
 from seri_utils.models import DictionaryResult
 from seri_utils.rate_limit import RateLimiter

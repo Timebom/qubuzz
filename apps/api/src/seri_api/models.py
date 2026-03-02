@@ -60,6 +60,18 @@ class ForgotUsernameResponse(BaseModel):
     message: str
     username: str | None = None   # only returned if found
 
+class RequestHistoryItem(BaseModel):
+    id: int
+    source: str
+    query: str
+    data: Any | None = None
+    timestamp: int
+
+class RequestHistoryResponse(BaseModel):
+    results: list[RequestHistoryItem]
+    total: int
+    limit: int
+
 # Token Request Schemas
 class TokenCreateRequest(BaseModel):
     """Schema for token creation request"""

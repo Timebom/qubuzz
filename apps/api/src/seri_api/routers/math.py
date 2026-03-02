@@ -1,7 +1,6 @@
 """
 Math solver endpoints: evaluate expressions, solve equations, word problems.
 """
-from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from seri_tools import MathSolver

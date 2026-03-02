@@ -3,7 +3,6 @@
 	import ConsoleScreen from './ConsoleScreen.svelte';
 	import RetroButton from './RetroButton.svelte';
 	import { authStore } from '$lib/stores/auth.svelte';
-	import { theme } from '$lib/stores/theme.svelte';
 	import { goto } from '$app/navigation';
 
 	interface Props {
@@ -30,22 +29,24 @@
 	<div class="space-y-8">
 		<section>
 			<h3 class="section-label">IDENTITY</h3>
-			<ConsoleScreen>
-				<div class="flex flex-col gap-1 font-mono">
-					{#if authStore.isAuthenticated}
-						<span class="text-text-muted text-xl font-bold tracking-tighter">
-							{authStore.user?.username.toUpperCase()}
-						</span>
-						<span class="text-text-muted text-xs uppercase"> ACCESS_LEVEL: GENERAL </span>
-						<span class="text-text-muted text-[14px] italic">
-							{authStore.user?.email}
-						</span>
-					{:else}
-						<span class="text-text-muted text-xl font-bold tracking-tighter"> GUEST_NODE </span>
-						<span class="text-text-muted text-xs uppercase"> STATUS: UNAUTHORIZED_ACCESS </span>
-					{/if}
-				</div>
-			</ConsoleScreen>
+			<a href="/user">
+				<ConsoleScreen>
+					<div class="flex flex-col gap-1 font-mono">
+						{#if authStore.isAuthenticated}
+							<span class="text-text-muted text-xl font-bold tracking-tighter">
+								{authStore.user?.username.toUpperCase()}
+							</span>
+							<span class="text-text-muted text-xs uppercase"> ACCESS_LEVEL: GENERAL </span>
+							<span class="text-text-muted text-[14px] italic">
+								{authStore.user?.email}
+							</span>
+						{:else}
+							<span class="text-text-muted text-xl font-bold tracking-tighter"> GUEST_NODE </span>
+							<span class="text-text-muted text-xs uppercase"> STATUS: UNAUTHORIZED_ACCESS </span>
+						{/if}
+					</div>
+				</ConsoleScreen>
+			</a>
 		</section>
 
 		<section class="flex flex-col space-y-2">
