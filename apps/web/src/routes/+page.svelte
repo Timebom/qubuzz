@@ -13,6 +13,7 @@
 	import { searchStore } from '$lib/stores/search.svelte';
 	import { youtubeStore } from '$lib/stores/youtube.svelte';
 	import { wikipediaStore } from '$lib/stores/wikipedia.svelte';
+	import { onMount } from 'svelte';
 
 	let isMenuOpen = $state(false);
 	let dictionaryMode = $state(false);
@@ -21,6 +22,7 @@
 	let wikiMode = $state(false);
 	let advancedMode = $state(false);
 	let showCalculator = $state(false);
+	let searchBarRef: HTMLElement | null = $state(null);
 
 	async function handleSearch(manual = false) {
 		console.log(
@@ -161,24 +163,29 @@
 		}
 	});
 
-	function handleSubmit(e: SubmitEvent) {
-		e.preventDefault();
-		handleSearch(true);
-	}
+	function handleGlobalKeydown(e: KeyboardEvent) {
+		// Only trigger if the user isn't already typing in an input or textarea.
+		const activeElem = document.activeElement?.tagName;
+		if (activeElem === 'INPUT' || activeElem === 'TEXTAREA') return;
 
-	function handleKeydown(e: KeyboardEvent) {
-		// Only trigger evaluation if 'Enter' is pressed and query isn't empty
-		if (e.key === 'Enter' && searchStore.state.query.trim() !== '') {
-			// Prevent default behavior (like form submission if in a form)
+		if (e.key === '/') {
 			e.preventDefault();
-
-			// Pass the query to your evaluation logic/API handler
-			handleSearch(false);
-
-			// Optional: clear the input after searching
-			searchStore.state.query = '';
+			const input = searchBarRef?.querySelector('input');
+			input?.focus();
 		}
 	}
+
+	function handleSearchKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter') {
+			handleSearch(true);
+		}
+	}
+
+	onMount(() => {
+		window.addEventListener('keydown', handleGlobalKeydown);
+		return () => window.removeEventListener('keydown', handleGlobalKeydown);
+	});
+
 	function isCalculatorQuery(query: string) {
 		return CALCULATOR_KEYWORDS.includes(query.trim().toLowerCase());
 	}
@@ -186,11 +193,7 @@
 
 <Container>
 	<ConsoleScreen><h2 class="title-text">SERI</h2></ConsoleScreen>
-	<form
-		onsubmit={() => {
-			handleKeydown;
-		}}
-	>
+	<div bind:this={searchBarRef}>
 		<SearchBar
 			bind:value={searchStore.state.query}
 			placeholder="Search Anything..."
@@ -198,8 +201,9 @@
 				isMenuOpen = true;
 			}}
 			onSearchClick={() => handleSearch(false)}
+			onkeydown={handleSearchKeydown}
 		/>
-	</form>
+	</div>
 
 	<RetroMenu isOpen={isMenuOpen} onclose={() => (isMenuOpen = false)} title="SYSTEM CONFIGURATION">
 		<div class="flex flex-col gap-2">

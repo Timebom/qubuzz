@@ -1,11 +1,12 @@
 <script lang="ts">
 	// Import the specific MouseEventHandler type from svelte
-	import type { MouseEventHandler } from 'svelte/elements';
+	import type { KeyboardEventHandler, MouseEventHandler } from 'svelte/elements';
 	interface Props {
 		value: string;
 		placeholder?: string;
 		onMenuClick?: MouseEventHandler<HTMLButtonElement>;
 		onSearchClick?: MouseEventHandler<HTMLButtonElement>;
+		onkeydown?: KeyboardEventHandler<HTMLInputElement>;
 	}
 
 	let {
@@ -16,6 +17,9 @@
 		},
 		onSearchClick = () => {
 			console.log('Button pressed!');
+		},
+		onkeydown = () => {
+			console.log('Input clicked!');
 		}
 	}: Props = $props();
 </script>
@@ -26,7 +30,7 @@
 	</button>
 
 	<div class="input-wrapper">
-		<input type="text" bind:value {placeholder} class="retro-search-input" />
+		<input type="text" bind:value {placeholder} {onkeydown} class="retro-search-input" />
 	</div>
 
 	<button type="button" class="search-side-btn border-l-2" onclick={onSearchClick}>
