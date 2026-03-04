@@ -71,6 +71,7 @@ class SearchResult:
     trust_score: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
     published_at: str = ""
+    thumbnail: str | None = None
     timestamp: datetime | None = None
 
     def __post_init__(self):

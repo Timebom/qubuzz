@@ -27,6 +27,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    delete,
     func,
     select,
     text,
@@ -34,7 +35,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Session, relationship, sessionmaker
+from sqlalchemy.orm import Session, joinedload, relationship, sessionmaker
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,8 @@ class ScrapedPage(Base):
     status_code = Column(Integer)
     error_message = Column(Text)
 
+    summary = relationship("Summarize", back_populates="scraped_page", uselist=False, cascade="all, delete-orphan", lazy="select")
+
 
 class Dictionary(Base):
     __tablename__ = "dictionary"
@@ -119,6 +122,16 @@ class Dictionary(Base):
     source_url = Column(String, nullable=True)
     license = Column(Text, nullable=True)
     timestamp = Column(Integer, nullable=False)
+
+class Summarize(Base):
+    __tablename__ = "summarize"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    scraped_page_id = Column(Integer, ForeignKey("scraped_pages.id", ondelete="CASCADE"), unique=True, nullable=False)
+    summarize_markdown = Column(Text, nullable=True)
+    key_points = Column(Text, nullable=True)
+    timestamp = Column(Integer, nullable=False)
+
+    scraped_page = relationship("ScrapedPage", back_populates="summary")
 
 class Token(Base):
     """
@@ -211,6 +224,14 @@ class SQLiteManager:
         session = self._get_session()
         try:
             current_timestamp = int(datetime.now().timestamp())
+
+            if user_id is not None:
+                user_exists = session.execute(
+                    select(User.id).where(User.id == user_id)
+                ).scalar_one_or_none()
+                if not user_exists:
+                    logger.warning(f"save_request called with non-existent user_id={user_id}, skipping link")
+                    user_id = None
 
             # Save clean user request (upsert on source + query)
             request = UserRequest(
@@ -372,6 +393,155 @@ class SQLiteManager:
         finally:
             session.close()
 
+    def get_scraped_page_with_summary(self, url: str) -> dict[str, Any] | None:
+        session = self._get_session()
+        try:
+            stmt = select(ScrapedPage).options(joinedload(ScrapedPage.summary)).where(ScrapedPage.url == url)
+            page = session.execute(stmt).scalars().first()
+            if not page:
+                return None
+            result = {
+                "id": page.id,
+                "url": page.url,
+                "title": page.title,
+                "html_content": page.html_content,
+                "plain_text": page.plain_text,
+                "markdown_content": page.markdown_content,
+                "json_structure": page.json_structure,
+                "content_hash": page.content_hash,
+                "links": page.links,
+                "timestamp": page.timestamp,
+                "status_code": page.status_code,
+                "error_message": page.error_message,
+            }
+
+            if page.summary:
+                result["summary"] = {
+                    "summarize_markdown": page.summary.summarize_markdown,
+                    "key_points": json.loads(page.summary.key_points) if page.summary.key_points else []
+                }
+            else:
+                result["summary"] = None
+            return result
+        except Exception as e:
+            logger.warning(f"Failed to retrieve scraped page: {e}")
+            return None
+        finally:
+            session.close()
+
+    def save_summary(
+        self,
+        url: str,
+        summarize_markdown: str | None,
+        key_points: list[str] | str | None = None
+    ) -> bool:
+        """
+        Save or update AI-generated summary for a scraped page identified by URL.
+
+        - Finds the corresponding ScrapedPage by URL
+        - Creates or updates the linked Summarize record
+        - Stores key_points as JSON string if it's a list
+
+        Returns True if successfully saved/updated, False if page not found or error.
+        """
+        session = self._get_session()
+        try:
+            # Find the ScrapedPage by URL
+            stmt = select(ScrapedPage).where(ScrapedPage.url == url)
+            scraped_page = session.execute(stmt).scalars().first()
+
+            if not scraped_page:
+                logger.warning(f"Cannot save summary: No ScrapedPage found for URL {url}")
+                return False
+
+            # Prepare key_points as JSON string
+            if isinstance(key_points, list):
+                key_points_json = json.dumps(key_points, ensure_ascii=False)
+            elif isinstance(key_points, str):
+                key_points_json = key_points
+            else:
+                key_points_json = None
+
+            # Create or update the summary record
+            # Using merge (upsert) based on scraped_page_id
+            current_timestamp = int(datetime.now().timestamp())
+            summary = Summarize(
+                scraped_page_id=scraped_page.id,
+                summarize_markdown=summarize_markdown,
+                key_points=key_points_json,
+                timestamp=current_timestamp
+            )
+
+            session.merge(summary)
+            session.commit()
+
+            logger.debug(f"Summary saved/updated for URL: {url} (scraped_page_id={scraped_page.id})")
+            return True
+
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Failed to save summary for {url}: {str(e)}", exc_info=True)
+            return False
+        finally:
+            session.close()
+
+    def get_summary(self, url: str) -> dict[str, Any] | None:
+        """
+        Retrieve the AI summary for a given URL.
+
+        Returns a dict with:
+        {
+            "summarize_markdown": str | None,
+            "key_points": list[str] | None
+        }
+
+        Returns None if no summary exists or page not found.
+        """
+        session = self._get_session()
+        try:
+            # Join to get summary via URL
+            stmt = select(ScrapedPage).where(ScrapedPage.url == url)
+            scraped_entry = session.execute(stmt).scalars().first()
+
+            stmt = (
+                select(Summarize)
+                .join(ScrapedPage, Summarize.scraped_page_id == ScrapedPage.id)
+                .where(ScrapedPage.url == url)
+            )
+            summary_entry = session.execute(stmt).scalars().first()
+
+            if not summary_entry:
+                if scraped_entry:
+                    return {
+                        "source_markdown": scraped_entry.markdown_content, #type: ignore
+                        "summarize_markdown": None,
+                        "key_points": None,
+                        "timestamp": int(datetime.now().timestamp())
+                    }
+                return None
+
+            # Parse key_points back to list if possible
+            key_points = None
+            if summary_entry.key_points: # type: ignore
+                try:
+                    key_points = json.loads(summary_entry.key_points) # type: ignore
+                except json.JSONDecodeError:
+                    logger.warning(f"Invalid JSON in key_points for URL {url}")
+                    key_points = [summary_entry.key_points]  # fallback to single string as list
+
+            return {
+                "source_markdown": scraped_entry.markdown_content if scraped_entry else None, #type: ignore
+                "summarize_markdown": summary_entry.summarize_markdown,
+                "key_points": key_points,
+                "timestamp": summary_entry.timestamp
+            }
+
+        except Exception as e:
+            logger.warning(f"Failed to retrieve summary for {url}: {str(e)}")
+            return None
+        finally:
+            session.close()
+
     def save_dictionary_entry(
         self,
         word: str,
@@ -453,6 +623,46 @@ class SQLiteManager:
         except Exception as e:
             logger.warning(f"Failed to retrieve dictionary entry '{word}': {e}")
             return None
+        finally:
+            session.close()
+
+    # helper methods
+    def has_summary(self, url: str) -> bool:
+            """Check if a summary already exists for this URL."""
+            session = self._get_session()
+            try:
+                stmt = (
+                    select(func.count())
+                    .select_from(Summarize)
+                    .join(ScrapedPage)
+                    .where(ScrapedPage.url == url)
+                )
+                count = session.execute(stmt).scalar()
+                return bool(count)
+            except Exception:
+                return False
+            finally:
+                session.close()
+
+    def delete_summary(self, url: str) -> bool:
+        """Delete the summary for a given URL (if exists)."""
+        session = self._get_session()
+        try:
+            stmt = (
+                delete(Summarize)
+                .where(Summarize.scraped_page_id == ScrapedPage.id)
+                .where(ScrapedPage.url == url)
+            )
+            result = session.execute(stmt)
+            deleted = result.rowcount > 0
+            session.commit()
+            if deleted:
+                logger.info(f"Summary deleted for URL: {url}")
+            return deleted
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Failed to delete summary for {url}: {str(e)}")
+            return False
         finally:
             session.close()
 

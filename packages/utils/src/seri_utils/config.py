@@ -100,6 +100,7 @@ class SettingsConfig:
 
     google_api_key: str | None = os.getenv("GOOGLE_API_KEY")
     google_cx: str | None = os.getenv("GOOGLE_CX")
+    gemini_api_key: str | None = os.getenv("GEMINI_API_KEY")
 
     google_delay_min: float = float(os.getenv("GOOGLE_DELAY_MIN", "1.0"))
     google_delay_jitter: float = float(os.getenv("GOOGLE_DELAY_JITTER", "2.0"))

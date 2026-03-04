@@ -916,7 +916,7 @@ s
             else:
                 mode = "evaluate"
 
-            print(mode)
+            # print(mode)
 
         # Route to appropriate method
         if mode == "word_problem":
