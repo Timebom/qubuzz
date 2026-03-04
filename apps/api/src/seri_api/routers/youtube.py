@@ -7,6 +7,7 @@ from seri_utils.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/youtube", tags=["YouTube"])
 rate_limiter = RateLimiter()
+youtube = YouTubeSearch()
 
 
 @router.get("/search")
@@ -18,7 +19,6 @@ async def search_youtube(
 ):
     """Search YouTube videos."""
     try:
-        youtube = YouTubeSearch()
         results = youtube.search(SearchData(query=q, max_results=max_results, user_id=user_id))
 
         return {
@@ -36,7 +36,6 @@ async def search_youtube(
 async def get_video_details(video_id: str, user_id: int | None = None):
     """Get detailed information about a specific video."""
     try:
-        youtube = YouTubeSearch()
         video = youtube.get_video_details(video_id=video_id, user_id=user_id)
 
         if not video:
@@ -53,7 +52,6 @@ async def get_video_details(video_id: str, user_id: int | None = None):
 async def get_channel_info(channel_id: str, user_id: int | None = None):
     """Get YouTube channel information."""
     try:
-        youtube = YouTubeSearch()
         channel = youtube.get_channel_info(channel_id=channel_id, user_id=user_id)
 
         if not channel:

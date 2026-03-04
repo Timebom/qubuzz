@@ -5,6 +5,7 @@ from seri_utils.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/cache", tags=["Cache"])
 rate_limiter = RateLimiter()
+manager = CacheManager()
 
 
 @router.get("/info")
@@ -12,7 +13,6 @@ rate_limiter = RateLimiter()
 async def get_cache_info():
     """Get detailed cache statistics."""
     try:
-        manager = CacheManager()
         info = manager.get_cache_info()
         return info
 
@@ -25,7 +25,6 @@ async def get_cache_info():
 async def clear_cache():
     """Clear all cached data (requires authentication in production)."""
     try:
-        manager = CacheManager()
         result = manager.clear_all()
         return {"status": "success", "message": "Cache cleared", "details": result}
 
@@ -38,7 +37,6 @@ async def clear_cache():
 async def vacuum_cache():
     """Optimize database with VACUUM and ANALYZE."""
     try:
-        manager = CacheManager()
         result = manager.vacuum()
         return {"status": "success", "message": "Cache optimized", "details": result}
 

@@ -7,6 +7,8 @@ from seri_utils.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/wikipedia", tags=["Wikipedia"])
 rate_limiter = RateLimiter()
+wiki = WikipediaSearch()
+
 
 @router.get("/search")
 @rate_limiter.limit()
@@ -18,7 +20,6 @@ async def get_search(
 ):
     """Search the Wikipedia for the given query."""
     try:
-        wiki = WikipediaSearch()
         search = wiki.search(SearchData(query=query, category=category, max_results=max_results, user_id=user_id))
         return search
     except Exception as e:
@@ -32,7 +33,6 @@ async def get_wikipedia_article(
 ):
     """Fetch full Wikipedia article by title."""
     try:
-        wiki = WikipediaSearch()
         article = wiki.get_article(title=title, user_id=user_id)
 
         if not article:
@@ -53,7 +53,6 @@ async def get_wikipedia_summary(
 ):
     """Get Wikipedia article summary."""
     try:
-        wiki = WikipediaSearch()
         summary = wiki.get_summary(
             title=title,
             sentences=sentences,
@@ -75,7 +74,6 @@ async def get_wikipedia_categories(
 ):
     """Get categories for a Wikipedia article."""
     try:
-        wiki = WikipediaSearch()
         categories = wiki.get_categories(title=title, limit=max_results, user_id=user_id)
 
         return {"title": title, "categories": categories}
@@ -93,7 +91,6 @@ async def get_infobox_with_summary(
 ):
     """Getting the Infobox and Summary."""
     try:
-        wiki = WikipediaSearch()
         infobox = wiki.get_infobox_with_summary(title=title, pageid=pageid, user_id=user_id)
 
         return { 'title': title, 'pageid': pageid, 'results': infobox }

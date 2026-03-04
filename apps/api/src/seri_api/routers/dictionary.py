@@ -8,6 +8,7 @@ from seri_utils.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/dictionary", tags=["Dictionary"])
 rate_limiter = RateLimiter()
+dictionary = DictionarySearch()
 
 
 @router.get("/{word}", response_model=DictionaryResult)
@@ -24,7 +25,6 @@ async def get_definition(
         raise HTTPException(status_code=400, detail="Word cannot be empty")
 
     try:
-        dictionary = DictionarySearch()
         result = dictionary.get_definition(word.strip().lower())
 
         response = DictionaryResult(
