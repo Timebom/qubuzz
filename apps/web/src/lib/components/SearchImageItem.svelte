@@ -6,26 +6,42 @@
 		href: string;
 	}
 
-	let { title, imageUrl, dimensions = "1920x1080", href }: Props = $props();
+	let { title, imageUrl, href }: Props = $props();
+
+	let dimensions = $state('Loading...');
+
+	function handleImageLoad(e: Event) {
+		const img = e.target as HTMLImageElement;
+		dimensions = `${img.naturalWidth}x${img.naturalHeight}`;
+	}
 </script>
 
-<a {href} class="image-result-card">
+<a {href} target="_blank" class="image-result-card">
 	<div class="image-container">
-		<img src={imageUrl} alt={title} class="retro-media-img" loading="lazy" />
+		<img
+			src={imageUrl}
+			alt={title}
+			class="retro-media-img"
+			loading="lazy"
+			onload={handleImageLoad}
+		/>
 		<div class="pixel-overlay"></div>
 		<span class="dim-badge">{dimensions}</span>
 	</div>
 	<div class="image-info">
-		<h4 class="text-text-primary font-bold text-left truncate tracking-tight">
+		<h4 class="text-text-primary truncate text-left font-bold tracking-tight">
 			{title.toUpperCase()}
 		</h4>
-		<p class="text-retro-blue text-[12px] mt-1 font-mono uppercase text-left">Media Type: Static_Img</p>
+		<p class="text-retro-blue mt-1 text-left font-mono text-[12px] uppercase">
+			Media Type: Static_Img
+		</p>
 	</div>
 </a>
 
 <style>
 	.image-result-card {
-		display: block;
+		display: flex;
+		flex-direction: column;
 		text-decoration: none;
 		background: var(--card-bg);
 		/* Blue border for images */
@@ -34,6 +50,7 @@
 		overflow: hidden;
 		box-shadow: 4px 4px 0 var(--shadow-color);
 		transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+		margin-bottom: 1rem;
 	}
 
 	.image-result-card:hover {
@@ -51,8 +68,10 @@
 	.retro-media-img {
 		width: 100%;
 		height: 100%;
-		object-fit: cover;
+		object-fit: contain;
+		image-rendering: auto;
 		opacity: 0.9;
+		transition: transform 0.3s ease;
 	}
 
 	.pixel-overlay {

@@ -68,6 +68,28 @@ export const mathStore = (() => {
 		}
 	}
 
+	/**
+	 * Seeds the store from an auto_search response without hitting the math endpoint again.
+	 * Use when the backend already computed the result inside auto_search.
+	 */
+	function seedFromAutoSearch(payload: {
+		input: string;
+		result: string;
+		result_latex: string;
+		steps: MathStep[];
+		expression_type: string;
+		executionTime: number | null;
+	}) {
+		state.input = payload.input;
+		state.result = payload.result;
+		state.result_latex = payload.result_latex;
+		state.steps = payload.steps;
+		state.expression_type = payload.expression_type;
+		state.executionTime = payload.executionTime || 0;
+		state.error = null;
+		state.loading = false;
+	}
+
 	function reset() {
 		state.input = '';
 		state.result = '';
@@ -90,6 +112,7 @@ export const mathStore = (() => {
 		},
 		// Actions
 		evaluate,
+		seedFromAutoSearch,
 		reset
 	};
 })();

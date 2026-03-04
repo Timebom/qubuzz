@@ -2,7 +2,7 @@
 	interface Props {
 		title: string;
 		thumbnailUrl: string;
-		duration: string;
+		duration?: string;
 		onclick?: () => void;
 	}
 
@@ -13,13 +13,17 @@
 	<div class="video-container">
 		<img src={thumbnailUrl} alt={title} class="retro-media-img" loading="lazy" />
 		<div class="pixel-overlay"></div>
-		<span class="duration-badge">{duration}</span>
+		{#if duration}
+			<span class="duration-badge">{duration}</span>
+		{/if}
 	</div>
 	<div class="video-info">
-		<h4 class="text-text-primary font-bold text-left truncate tracking-tight">
+		<h4 class="text-text-primary truncate text-left font-bold tracking-tight">
 			{title.toUpperCase()}
 		</h4>
-		<p class="text-retro-red text-[12px] mt-1 font-mono uppercase text-left">Media Type: Video_Stream</p>
+		<p class="text-retro-red mt-1 text-left font-mono text-[12px] uppercase">
+			Media Type: Video_Stream
+		</p>
 	</div>
 </button>
 
@@ -35,6 +39,7 @@
 		cursor: pointer;
 		transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 		padding: 0;
+		margin-bottom: 1rem;
 	}
 
 	.video-result-card:hover {

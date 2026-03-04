@@ -1,10 +1,17 @@
 <script lang="ts">
 	import RetroInput from './RetroInput.svelte';
 	import { mathStore } from '$lib/stores/math.svelte';
+	import { onMount } from 'svelte';
 
 	const math = mathStore;
 
 	let searchQuery = $state('');
+	onMount(() => {
+		if (mathStore.current.input.length > 0) {
+			searchQuery = mathStore.current.input;
+		}
+	});
+
 	$effect(() => {
 		if (searchQuery.length == 0) {
 			math.reset();

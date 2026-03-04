@@ -23,6 +23,12 @@
 	}
 </script>
 
+<RetroButton
+	onclick={() => {
+		goto('/');
+	}}
+	cls="fixed top-5 left-5 z-50 px-4 py-2">Home</RetroButton
+>
 <Container>
 	<div class="space-y-10 py-8">
 		<section>

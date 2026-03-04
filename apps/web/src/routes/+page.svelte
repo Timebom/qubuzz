@@ -5,28 +5,34 @@
 	import SearchItem from '$lib/components/SearchItem.svelte';
 	import RetroMenu from '$lib/components/RetroMenu.svelte';
 	import RetroSettingTile from '$lib/components/RetroSettingTile.svelte';
+	import RetroSettingOption from '$lib/components/RetroSettingOption.svelte';
 	import RetroDictionary from '$lib/components/RetroDictionary.svelte';
 	import RetroCalculator from '$lib/components/RetroCalculator.svelte';
 	import RetroInfobox from '$lib/components/RetroInfobox.svelte';
+	import RetroMarkdownDialog from '$lib/components/RetroMarkdownDialog.svelte';
 	import SearchVideoItem from '$lib/components/SearchVideoItem.svelte';
 	import Grid from '$lib/components/Grid.svelte';
 	import { searchStore } from '$lib/stores/search.svelte';
 	import { youtubeStore } from '$lib/stores/youtube.svelte';
 	import { wikipediaStore } from '$lib/stores/wikipedia.svelte';
-	import { onMount } from 'svelte';
+	import SearchImageItem from '$lib/components/SearchImageItem.svelte';
 
 	let isMenuOpen = $state(false);
+	let isSummaryOpen = $state(false);
+	let activeSummaryUrl = $state<string | null>(null);
+	let activeSummaryTitle = $state<string | null>(null);
 	let dictionaryMode = $state(false);
 	let mathMode = $state(false);
 	let youtubeMode = $state(false);
 	let wikiMode = $state(false);
 	let advancedMode = $state(false);
+	let generalMode = $state(false);
 	let showCalculator = $state(false);
 	let searchBarRef: HTMLElement | null = $state(null);
 
 	async function handleSearch(manual = false) {
 		console.log(
-			`handleSearch called with query="${searchStore.state.query}", modes: math=${mathMode}, dict=${dictionaryMode}, yt=${youtubeMode}, wiki=${wikiMode}`
+			`handleSearch called with query="${searchStore.state.query}", modes: math=${mathMode}, dict=${dictionaryMode}, yt=${youtubeMode}, wiki=${wikiMode}, search_mode=${searchStore.state.mode}`
 		);
 		const query = searchStore.state.query.trim();
 		if (!query) return;
@@ -39,12 +45,17 @@
 			await wikipediaStore.search_infobox(searchStore.state.query);
 		} else if (dictionaryMode) {
 			searchStore.setMode('dictionary');
+			await searchStore.search(query);
 		} else if (advancedMode) {
 			searchStore.setMode('advanced');
-		} else {
+			await searchStore.search(query);
+		} else if (generalMode) {
 			searchStore.setMode('general');
+			await searchStore.search(query);
+		} else {
+			searchStore.setMode('auto');
+			await searchStore.autoSearch(query);
 		}
-		await searchStore.search(query, 10);
 	}
 
 	const CALCULATOR_KEYWORDS = [
@@ -52,114 +63,75 @@
 		'cal',
 		'calc',
 		'calcu',
-		'calculate',
 		'bc',
 		'math',
 		'solve',
 		'word problem'
 	];
-	// Watch for query changes and auto-adapt modes + trigger search
-	// $effect(() => {
-	// 	const q = searchStore.state.query.trim().toLowerCase();
-	// 	if (q.length === 0) {
-	// 		// Reset modes on empty
-	// 		showCalculator = false;
-	// 		mathMode = false;
-	// 		dictionaryMode = false;
-	// 		youtubeMode = false;
-	// 		wikiMode = false;
-	// 		advancedMode = false;
-	// 		searchStore.clear();
-	// 		youtubeStore.clear();
-	// 		wikipediaStore.clear();
-	// 		return;
-	// 	}
-	// 	const wantsCalculator = CALCULATOR_KEYWORDS.some(
-	// 		(trigger) =>
-	// 			q === trigger || q.startsWith(trigger) || (q.length >= 3 && trigger.startsWith(q))
-	// 	);
-	// 	if (wantsCalculator && q.length >= 2) {
-	// 		mathMode = true;
-	// 		dictionaryMode = false;
-	// 		youtubeMode = false;
-	// 		wikiMode = false;
-	// 		advancedMode = false;
-	// 		return; // ← important: stop here — don't check dictionary
-	// 	}
 
-	// 	const words = q.split(/\s+/).filter(Boolean);
-	// 	if (words.length === 1 && words[0].length >= 3) {
-	// 		if (
-	// 			!CALCULATOR_KEYWORDS.includes(words[0]) &&
-	// 			!CALCULATOR_KEYWORDS.some((k) => words[0].startsWith(k))
-	// 		) {
-	// 			dictionaryMode = true;
-	// 			mathMode = false;
-	// 			youtubeMode = false;
-	// 			wikiMode = false;
-	// 			advancedMode = false;
-	// 			return;
-	// 		}
-	// 	}
-
-	// 	if (words.length > 2) {
-	// 		dictionaryMode = false;
-	// 		mathMode = false;
-	// 		youtubeMode = false;
-	// 		wikiMode = false;
-	// 		advancedMode = false; // Or set to true if you want advanced as default for complex querie
-	// 		return;
-	// 	}
-	// });
-
-	// Existing mode toggle effect (manual via menu)
 	$effect(() => {
-		console.log(
-			`Manual mode change: math=${mathMode}, dict=${dictionaryMode}, yt=${youtubeMode}, wiki=${wikiMode}, advanced=${advancedMode}`
-		);
-		// Clear stores when modes change manually
-		if (mathMode) {
+		const q = searchStore.state.query.trim().toLowerCase();
+
+		// 1. Reset everything on empty query
+		if (q.length === 0) {
+			showCalculator = false;
+			mathMode = false;
 			dictionaryMode = false;
 			youtubeMode = false;
 			wikiMode = false;
 			advancedMode = false;
-			console.log('none');
+			searchStore.clear();
+			youtubeStore.clear();
+			wikipediaStore.clear();
+			return;
+		}
+
+		// 2. Auto-detect logic
+		const wantsCalculator = CALCULATOR_KEYWORDS.some(
+			(trigger) =>
+				q === trigger || q.startsWith(trigger) || (q.length >= 3 && trigger.startsWith(q))
+		);
+		const words = q.split(/\s+/).filter(Boolean);
+
+		if (wantsCalculator && q.length >= 2) {
+			mathMode = true;
+			dictionaryMode = false;
+			youtubeMode = false;
+			wikiMode = false;
+			advancedMode = false;
+		} else if (words.length > 2) {
+			dictionaryMode = false;
+			mathMode = false;
+			youtubeMode = false;
+			wikiMode = false;
+			advancedMode = false;
+			generalMode = false;
+		}
+
+		// 3. Safely sync the stores based on the final mode state
+		if (mathMode) {
 			youtubeStore.clear();
 			wikipediaStore.clear();
 		} else if (dictionaryMode) {
-			mathMode = false;
-			youtubeMode = false;
-			wikiMode = false;
-			advancedMode = false;
 			searchStore.setMode('dictionary');
 			youtubeStore.clear();
 			wikipediaStore.clear();
-		} else if (youtubeMode) {
-			mathMode = false;
-			dictionaryMode = false;
-			wikiMode = false;
-			advancedMode = false;
-			searchStore.clear();
-			wikipediaStore.clear();
-		} else if (wikiMode) {
-			mathMode = false;
-			dictionaryMode = false;
-			youtubeMode = false;
-			advancedMode = false;
-			searchStore.clear();
-			youtubeStore.clear();
 		} else if (advancedMode) {
-			mathMode = false;
-			dictionaryMode = false;
-			youtubeMode = false;
-			wikiMode = false;
 			searchStore.setMode('advanced');
 			youtubeStore.clear();
 			wikipediaStore.clear();
-		} else {
+		} else if (generalMode) {
 			searchStore.setMode('general');
 			youtubeStore.clear();
 			wikipediaStore.clear();
+		} else if (youtubeMode) {
+			searchStore.clear();
+			wikipediaStore.clear();
+		} else if (wikiMode) {
+			searchStore.clear();
+			youtubeStore.clear();
+		} else {
+			searchStore.setMode('auto');
 		}
 	});
 
@@ -181,16 +153,35 @@
 		}
 	}
 
-	onMount(() => {
-		window.addEventListener('keydown', handleGlobalKeydown);
-		return () => window.removeEventListener('keydown', handleGlobalKeydown);
-	});
+	// onMount(() => {
+	// 	window.addEventListener('keydown', handleGlobalKeydown);
+	// 	return () => window.removeEventListener('keydown', handleGlobalKeydown);
+	// });
 
 	function isCalculatorQuery(query: string) {
 		return CALCULATOR_KEYWORDS.includes(query.trim().toLowerCase());
 	}
+
+	async function handleOpenSummary(url: string, title: string) {
+		activeSummaryUrl = url;
+		activeSummaryTitle = title;
+		isSummaryOpen = true;
+		try {
+			await searchStore.getPageSummary(url);
+		} catch (e) {
+			console.error('Failed to fetch summary:', e);
+		}
+	}
+
+	function handleCloseSummary() {
+		isSummaryOpen = false;
+		activeSummaryUrl = null;
+		activeSummaryTitle = null;
+		searchStore.clearSummary();
+	}
 </script>
 
+<svelte:window onkeydown={handleGlobalKeydown} />
 <Container>
 	<ConsoleScreen><h2 class="title-text">SERI</h2></ConsoleScreen>
 	<div bind:this={searchBarRef}>
@@ -205,14 +196,27 @@
 		/>
 	</div>
 
-	<RetroMenu isOpen={isMenuOpen} onclose={() => (isMenuOpen = false)} title="SYSTEM CONFIGURATION">
+	<RetroMenu isOpen={isMenuOpen} onclose={() => (isMenuOpen = false)} title="SEARCH CONFIGURATION">
 		<div class="flex flex-col gap-2">
-			<RetroSettingTile
-				label="Advanced Search Mode"
-				description="Reranked Search"
+			<RetroSettingOption
+				label="Search Mode"
+				options={['auto', 'general', 'advanced']}
+				bind:selected={searchStore.state.mode}
+				color="blue"
+				cls="grid grid-col gap-2"
+			/>
+			<!-- <RetroSettingTile
+				label="Advanced Mode"
+				description="Advanced Web Search"
 				bind:checked={advancedMode}
 				color="green"
 			/>
+			<RetroSettingTile
+				label="General Mode"
+				description="Basic Web Search"
+				bind:checked={generalMode}
+				color="yellow"
+			/> -->
 			<RetroSettingTile
 				label="Dictionary Mode"
 				description="Lookup word definitions first"
@@ -236,6 +240,39 @@
 				description="Fetch info & infobox"
 				bind:checked={wikiMode}
 				color="green"
+			/>
+		</div>
+		<div class="mt-4 border-t border-white/10 pt-4">
+			<p class="text-text-muted mb-3 text-[10px] font-bold tracking-widest uppercase">
+				AUTO_DETECTION_FILTERS
+			</p>
+
+			<RetroSettingTile
+				label="WEB_RESULTS"
+				description="Include standard web index"
+				bind:checked={searchStore.state.options.include_web}
+				color="blue"
+			/>
+
+			<RetroSettingTile
+				label="IMAGE_DATABASE"
+				description="Scan for visual assets"
+				bind:checked={searchStore.state.options.include_images}
+				color="yellow"
+			/>
+
+			<RetroSettingTile
+				label="WIKIPEDIA_CORE"
+				description="Prioritize knowledge base"
+				bind:checked={searchStore.state.options.include_wiki}
+				color="green"
+			/>
+
+			<RetroSettingTile
+				label="VIDEO_STREAMS"
+				description="Index multimedia content"
+				bind:checked={searchStore.state.options.include_videos}
+				color="red"
 			/>
 		</div>
 	</RetroMenu>
@@ -280,21 +317,44 @@
 						}}
 						accentColor="blue"
 					/>
-				{:else if result.type === 'advanced'}
+				{:else if result.type === 'math' || result.type === 'word_problem'}
+					<RetroCalculator toggleWordProblem={true} />
+				{:else if result.type === 'infobox' && wikipediaStore.state.results.length > 0}
+					{#each wikipediaStore.state.results as wiki}
+						<RetroInfobox
+							title={wiki.title}
+							summary={wiki.summary}
+							infobox={wiki.infobox}
+							accentColor="green"
+						/>
+					{/each}
+				{:else if result.type === 'videos'}
+					<Grid cls="grid grid-cols-1 gap-4 w-full max-w-4xl mx-auto">
+						<SearchVideoItem
+							title={result.title}
+							thumbnailUrl={result.thumbnail || ''}
+							onclick={() => window.open(result.url, '_blank')}
+						/>
+					</Grid>
+				{:else if result.type === 'images'}
+					<Grid cls="grid grid-cols-1 gap-4 w-full max-w-4xl mx-auto">
+						<SearchImageItem
+							title={result.title}
+							imageUrl={result.url || ''}
+							href={result.url || '#'}
+							dimensions={result.metadata?.dimensions || '1920x1080'}
+						/>
+					</Grid>
+					<!-- () => result.url && window.open(result.url, '_blank') -->
+				{:else if result.type === 'auto'}
 					<SearchItem
 						title={result.title || 'Result'}
 						description={result.snippet || 'No preview'}
 						category={result.domain?.toUpperCase() || 'WEB'}
 						trust_score={result.trust_score}
-						onclick={() => result.url && window.open(result.url, '_blank')}
-					/>
-				{:else if result.type === 'general'}
-					<SearchItem
-						title={result.title || 'Result'}
-						description={result.snippet || 'No preview'}
-						category={result.domain?.toUpperCase() || 'WEB'}
-						trust_score={result.trust_score}
-						onclick={() => result.url && window.open(result.url, '_blank')}
+						onclick={() => {
+							handleOpenSummary(result.url!, result.title);
+						}}
 					/>
 				{:else if result.type === 'error'}
 					<div
@@ -318,6 +378,18 @@
 		{/if}
 	</div>
 </Container>
+
+<RetroMarkdownDialog
+	isOpen={isSummaryOpen}
+	url={activeSummaryUrl}
+	title={activeSummaryTitle}
+	onclose={handleCloseSummary}
+	content={searchStore.state.summaryLoading
+		? '# ANALYZING_DOCUMENT...\n> Decoding packets and generating intelligence report. Please stay on the line.'
+		: searchStore.state.currentSummary?.summarize_markdown ||
+			searchStore.state.currentSummary?.source_markdown ||
+			'## DATA_UNAVAILABLE\nNo summary could be generated for this source.'}
+/>
 
 <style>
 	.title-text {

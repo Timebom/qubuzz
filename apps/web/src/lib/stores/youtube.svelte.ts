@@ -1,5 +1,6 @@
 import { browser } from '$app/environment';
 import { baseUrl } from '$lib';
+import { authStore } from './auth.svelte';
 
 type YouTubeResult = {
 	type: 'youtube';
@@ -51,6 +52,9 @@ export const youtubeStore = (() => {
 				q: query,
 				max_results: maxResults.toString()
 			});
+			if (authStore.user) {
+				params.set('user_id', authStore.user.id?.toString());
+			}
 			// if (pageToken) params.append('page_token', pageToken);
 
 			const res = await fetch(`${baseUrl}/youtube/search?${params}`, {

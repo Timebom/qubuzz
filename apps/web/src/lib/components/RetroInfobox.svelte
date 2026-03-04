@@ -1,28 +1,12 @@
 <script lang="ts">
-	export interface Infobox {
-		born?: string;
-		occupations?: string;
-		occupation?: string;
-		years_active?: string;
-		partner?: string;
-		children?: string;
-		education?: string;
-		labels?: string;
-		origin?: string;
-		member_of?: string;
-		website?: string;
-		hangul?: string;
-		other_names?: string;
-		genres?: string;
-		instrument?: string;
-		formerly_of?: string;
-		rr?: string;
-		mr?: string;
-		image_url?: string;
-		imageUrl?: string;
-		source_url: string;
-	}
+	export type Infobox = Record<string, string>;
+	const SKIP_KEYS = new Set(['image_url', 'imageUrl', 'imageurl', 'source_url', 'sourceurl']);
+	const LINK_KEYS = new Set(['website', 'url', 'homepage', 'official_website', 'awards', 'works']);
 
+	// friendly label formatter: "years_active" → "YEARS ACTIVE"
+	function formatLabel(key: string): string {
+		return key.replace(/_/g, ' ').toUpperCase();
+	}
 	interface Props {
 		title: string;
 		summary?: string;
@@ -42,6 +26,22 @@
 	// Determine image source from either key used in the dataset
 	const finalImg = $derived(infobox.imageUrl || infobox.image_url);
 	const sourceUrl = $derived(infobox.source_url || '#');
+	// All renderable rows — skip image/source keys, skip empty values
+	const dataRows = $derived(
+		Object.entries(infobox).filter(
+			([key, value]) => !SKIP_KEYS.has(key.toLowerCase()) && value?.toString().trim()
+		)
+	);
+	function extractWikiTitle(url: string | undefined, fallback: string): string {
+		if (!url) return fallback;
+		try {
+			const path = new URL(url).pathname;
+			const titlePart = path.split('/wiki/')[1];
+			return titlePart ? decodeURIComponent(titlePart).replace(/_/g, ' ') : fallback;
+		} catch {
+			return fallback; // Fails gracefully if the URL is completely malformed
+		}
+	}
 </script>
 
 <a href={sourceUrl} target="_blank" rel="noopener noreferrer" class="infobox-link-wrapper">
@@ -69,70 +69,21 @@
 			</div>
 
 			<div class="data-grid custom-scrollbar">
-				<div class="data-row">
-					<span class="label">BORN:</span>
-					<span class="value">{infobox.born}</span>
-				</div>
-
-				<div class="data-row">
-					<span class="label">OCCUPATIONS:</span>
-					<span class="value">{infobox.occupations || infobox.occupation}</span>
-				</div>
-
-				{#if infobox.years_active}
+				{#each dataRows as [key, value]}
 					<div class="data-row">
-						<span class="label">YEARS_ACTIVE:</span>
-						<span class="value">{infobox.years_active}</span>
+						<span class="label">{formatLabel(key)}:</span>
+						{#if LINK_KEYS.has(key.toLowerCase())}
+							<a href={value} target="_blank" class="value link"
+								>{extractWikiTitle(value, '@link')}</a
+							>
+						{:else}
+							<span class="value">{value}</span>
+						{/if}
 					</div>
-				{/if}
+				{/each}
 
-				{#if infobox.partner}
-					<div class="data-row">
-						<span class="label">PARTNER:</span>
-						<span class="value">{infobox.partner}</span>
-					</div>
-				{/if}
-
-				{#if infobox.children}
-					<div class="data-row">
-						<span class="label">CHILDREN:</span>
-						<span class="value">{infobox.children}</span>
-					</div>
-				{/if}
-
-				{#if infobox.education}
-					<div class="data-row">
-						<span class="label">EDUCATION:</span>
-						<span class="value">{infobox.education}</span>
-					</div>
-				{/if}
-
-				{#if infobox.origin}
-					<div class="data-row">
-						<span class="label">ORIGIN:</span>
-						<span class="value">{infobox.origin}</span>
-					</div>
-				{/if}
-
-				{#if infobox.member_of}
-					<div class="data-row">
-						<span class="label">AFFILIATION:</span>
-						<span class="value">{infobox.member_of}</span>
-					</div>
-				{/if}
-
-				{#if infobox.labels}
-					<div class="data-row">
-						<span class="label">LABELS:</span>
-						<span class="value">{infobox.labels}</span>
-					</div>
-				{/if}
-
-				{#if infobox.website}
-					<div class="data-row">
-						<span class="label">COMM_LINK:</span>
-						<a href={infobox.website} target="_blank" class="value link">{infobox.website}</a>
-					</div>
+				{#if dataRows.length === 0}
+					<div class="no-data">NO_DATA_AVAILABLE</div>
 				{/if}
 			</div>
 		</div>

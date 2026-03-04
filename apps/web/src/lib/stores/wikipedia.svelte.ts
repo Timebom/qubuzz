@@ -2,6 +2,7 @@
 import { browser } from '$app/environment';
 import type { Infobox } from '$lib/components/RetroInfobox.svelte';
 import { baseUrl } from '$lib';
+import { authStore } from './auth.svelte';
 
 type WikipediaResult = {
 	type: 'wikipedia';
@@ -41,6 +42,9 @@ export const wikipediaStore = (() => {
 				category: category.toLowerCase(),
 				max_results: max_results.toString()
 			});
+			if (authStore.user) {
+				params.set('user_id', authStore.user.id?.toString());
+			}
 
 			const res = await fetch(`${baseUrl}/wikipedia/search?${params}`, {
 				method: 'GET',
@@ -113,6 +117,25 @@ export const wikipediaStore = (() => {
 		}
 	}
 
+	function seedFromAutoSearch(payload: {
+		title: string;
+		pageid: number | null;
+		infobox: any;
+		summary: string;
+	}) {
+		state.results = [
+			{
+				type: 'wikipedia',
+				title: payload.title,
+				pageid: payload.pageid,
+				infobox: payload.infobox,
+				summary: payload.summary
+			}
+		];
+		state.total = 1;
+		state.error = null;
+	}
+
 	function clear() {
 		state.query = '';
 		state.results = [];
@@ -126,6 +149,7 @@ export const wikipediaStore = (() => {
 		},
 		search,
 		search_infobox,
+		seedFromAutoSearch,
 		clear
 	};
 })();

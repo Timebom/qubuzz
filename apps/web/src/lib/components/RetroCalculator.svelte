@@ -2,10 +2,10 @@
 	import RetroWordProblem from './RetroWordProblem.svelte';
 	import RetroToggle from './RetroToggle.svelte';
 
-	let toggleWordProblem = $state(false);
+	let { toggleWordProblem = false } = $props();
 	let display = $state('0');
 	let equation = $state('');
-	let isScientific = $state(true); // State to toggle layouts
+	let isScientific = $state(false); // State to toggle layouts
 	let shouldReset = false;
 
 	function append(value: string) {
@@ -32,7 +32,7 @@
 
 	// Dynamic button list based on mode
 	const scientificButtons = [
-		{ l: 'COM', t: 'mode' },
+		// { l: 'COM', t: 'mode' },
 		{ l: 'x!', t: 'func' },
 		{ l: '(', t: 'func' },
 		{ l: ')', t: 'func' },
@@ -70,7 +70,9 @@
 	];
 
 	const compactButtons = [
-		{ l: 'SCI', t: 'mode' },
+		// { l: 'SCI', t: 'mode' },
+		{ l: '', t: '' },
+		{ l: '', t: '' },
 		{ l: 'AC', t: 'clear' },
 		{ l: 'DEL', t: 'clear' },
 		{ l: '÷', t: 'op' },
@@ -123,10 +125,11 @@
 				<button
 					class="retro-btn type-{btn.t}"
 					onclick={() => {
-						if (btn.t === 'mode') isScientific = !isScientific;
-						else if (btn.t === 'clear') {
+						// if (btn.t === 'mode') isScientific = !isScientific;
+						if (btn.t === 'clear') {
 							display = '0';
 							equation = '';
+						} else if (btn.t === '') {
 						} else if (btn.t === 'eq') calculate();
 						else append(btn.l);
 					}}
