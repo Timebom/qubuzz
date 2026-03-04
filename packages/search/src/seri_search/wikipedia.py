@@ -61,6 +61,24 @@ CATEGORY_PREFIXES: dict[str, str] = {
     "other": "",
 }
 
+DISAMBIGUATION_HINTS = {
+    # Music
+    "singer", "rapper", "musician", "artist", "band", "vocalist",
+    "songwriter", "producer", "dj", "composer",
+    # Acting / Film
+    "actor", "actress", "director", "filmmaker", "screenwriter",
+    # Sports
+    "footballer", "basketball player", "tennis player", "athlete",
+    "boxer", "swimmer", "sprinter", "cricketer",
+    # Tech / Science
+    "programming language", "software", "framework", "scientist",
+    "physicist", "mathematician", "engineer", "inventor",
+    # Politics
+    "politician", "president", "prime minister", "senator", "minister",
+    # Other
+    "youtuber", "streamer", "model", "author", "poet", "philosopher",
+    "painter", "architect", "businessman", "entrepreneur",
+}
 
 class WikipediaSearch:
     """
@@ -886,7 +904,7 @@ class WikipediaSearch:
             >>> print(infobox.get("Born"))
         """
         if title:
-            title = quote(title.replace(' ', '_'))
+            title = title.replace(' ', '_')
         query_key = self._get_page_key(title, pageid, type="infobox")
 
         cache_params = {
@@ -948,6 +966,22 @@ class WikipediaSearch:
                                 value = "https://" + href.lstrip("/")
                             else:
                                 value = href
+                    if key == "awards":
+                        alink = td.find('a')
+                        if alink and (href := alink.get("href")) and isinstance(href, str):
+                            href = href.strip()
+                            if href and href.startswith('/wiki'):
+                                value = "https://en.wikipedia.org" + href
+                            else:
+                                value = href
+                    if key == "works":
+                        alink = td.find('a')
+                        if alink and (href := alink.get("href")) and isinstance(href, str):
+                            href = href.strip()
+                            if href and href.startswith('/wiki'):
+                                value = "https://en.wikipedia.org" + href
+                            else:
+                                value = href
                     data_dict[key] = value
 
             img_cell = infobox.find("td", class_="infobox-image")
@@ -1007,10 +1041,10 @@ class WikipediaSearch:
         """
         if not title and pageid is None:
             raise ValueError("Either title or pageid must be provided")
+        raw_title = title
         if title:
-            title = quote(title.replace(' ', '_'))
+            title = title.replace(' ', '_')
         query_key = self._get_page_key(title, pageid, type="infobox_with_summary")
-        print(query_key)
         cache_params = {
             "kind": "infobox_with_summary",  # ← changed kind so it doesn't collide with old cache
         }
@@ -1056,7 +1090,7 @@ class WikipediaSearch:
             # 1. Plain-text summary from TextExtracts
             summary = page.get("extract", "").strip()
 
-            infobox_dict = self.get_infobox(title=title, pageid=page)
+            infobox_dict = self.get_infobox(title=raw_title, pageid=page.get('pageid'))
             result = {
                 "infobox": infobox_dict,
                 "summary": summary or ""   # fallback if extract missing
@@ -1075,6 +1109,121 @@ class WikipediaSearch:
         except Exception as e:
             logger.error(f"Error fetching infobox + summary for {query_key}: {e}")
             raise ScraperException(f"Failed to fetch infobox + summary: {e}") from e
+
+    def resolve_wikipedia_title(
+        self,
+        query: str,
+        user_id: int | None = None,
+    ) -> str:
+        """
+        Resolves a loose user query to the best matching Wikipedia canonical title.
+
+        Strategy:
+            1. If missing/ambiguous, use Wikipedia opensearch to find candidates
+            2. Pick the best candidate using disambiguation keyword matching
+            3. Fallback: return the original query as-is
+
+        Args:
+            query: Raw user query e.g. "python programming", "brad pitt", "beatles"
+
+        Returns:
+            Best matching Wikipedia page title e.g. "Python_(programming_language)"
+        """
+        cache_key = f"title_resolve:{query.lower().strip()}"
+        if self._is_cache_valid(cache_key, kind="title_resolve"):
+            cached = self._cache_get(cache_key, kind="title_resolve")
+            if cached:
+                return cached.get("data", query)
+
+        candidates = self._opensearch(query, limit=5)
+
+        if not candidates:
+            # opensearch found nothing — return raw query and let caller handle 404
+            return query
+
+        q_lower = query.lower()
+        hints_in_query = [h for h in DISAMBIGUATION_HINTS if h in q_lower]
+
+        best = self._pick_best_candidate(candidates, hints_in_query, query)
+
+        self._cache_save(cache_key, {"data": best}, user_id=user_id, kind="title_resolve")
+        logger.info(f"Resolved '{query}' → '{best}'")
+        return best
+
+    def _opensearch(self, query: str, limit: int = 5) -> list[str]:
+        """
+        Uses Wikipedia's opensearch API to get ranked title suggestions.
+        Returns list of title strings.
+        """
+        try:
+            params = {
+                "action": "opensearch",
+                "search": query,
+                "limit": limit,
+                "namespace": 0,
+                "format": "json",
+            }
+            resp = self.session.get(WIKIPEDIA_API, params=params, timeout=10)
+            resp.raise_for_status()
+            data: list[Any] = resp.json()
+            # opensearch returns [query, [titles], [descriptions], [urls]]
+            if isinstance(data, list) and len(data) > 1:
+                titles = data[1]
+                return titles if isinstance(titles, list) else []
+            return []
+        except Exception as e:
+            logger.warning(f"Opensearch failed for '{query}': {e}")
+            return []
+
+
+    def _pick_best_candidate(
+        self,
+        candidates: list[str],
+        hints: list[str],
+        original_query: str,
+    ) -> str:
+        """
+        Scores each candidate title against disambiguation hints from the query.
+
+        Scoring:
+            +3  hint appears in candidate title (e.g. "singer" in "Jennie_(singer)")
+            +2  candidate title starts with query words (strong name match)
+            +1  query words appear anywhere in candidate
+            -1  candidate contains unrelated disambiguation terms
+        """
+        UNRELATED_TERMS = {"disambiguation", "list of", "discography", "filmography"}
+        q_words = set(original_query.lower().split())
+
+        best_title = candidates[0]  # default: first opensearch result
+        best_score = -99
+
+        for title in candidates:
+            t_lower = title.lower()
+            score = 0
+
+            # Penalise clearly unrelated pages
+            if any(term in t_lower for term in UNRELATED_TERMS):
+                score -= 1
+
+            # Strong signal: hint keyword inside the disambiguation bracket
+            # e.g. "singer" in "Jennie_(singer)"
+            bracket = re.search(r'\((.+?)\)', title)
+            bracket_text = bracket.group(1).lower() if bracket else ""
+            for hint in hints:
+                if hint in bracket_text:
+                    score += 3
+                elif hint in t_lower:
+                    score += 1
+
+            # Name match: candidate starts with all query words
+            if all(w in t_lower for w in q_words):
+                score += 2
+
+            if score > best_score:
+                best_score = score
+                best_title = title
+
+        return best_title
 
     def search_and_crawl(
         self,
@@ -1127,10 +1276,13 @@ class WikipediaSearch:
         for url in urls:
             try:
                 # scrape() returns a generator, we need to consume it
-                crawl_generator = scraper.scrape(url, max_depth=0, max_pages=1)
-                for crawled_url in crawl_generator:
-                    scraped.append(crawled_url)
-                    break  # Only need first result
+                crawl_generator = scraper.scrape(url)
+                if not crawl_generator:
+                    break
+                link = crawl_generator.get('url')
+
+                if isinstance(link, str):
+                    scraped.append(link)
             except ValueError as e:
                 logger.warning(f"Invalid URL for crawling {url}: {e}")
             except Exception as e:

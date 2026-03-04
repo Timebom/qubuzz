@@ -746,10 +746,12 @@ class GoogleSearchAPI(_GoogleSearchBase):
         scraped: list[str] = []
         for url in urls:
             try:
-                crawl_generator = scraper.scrape(url, max_depth=0, max_pages=1)
-                for crawled_url in crawl_generator:
-                    scraped.append(crawled_url)
+                crawl_generator = scraper.scrape(url)
+                if not crawl_generator:
                     break
+                link = crawl_generator.get('url')
+                if isinstance(link, str):
+                    scraped.append(link)
             except ValueError as e:
                 logger.warning(f"Invalid URL for crawling {url}: {e}")
             except Exception as e:

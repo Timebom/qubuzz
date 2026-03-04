@@ -808,10 +808,13 @@ class WikidataSearch:
         for url in urls:
             try:
                 # scrape() returns generator, consume it
-                crawl_generator = scraper.scrape(url, max_depth=0, max_pages=1)
-                for crawled_url in crawl_generator:
-                    crawled.append(crawled_url)
-                    break  # Only need first result
+                crawl_generator = scraper.scrape(url)
+                if not crawl_generator:
+                    break
+                link = crawl_generator.get('url')
+
+                if isinstance(link, str):
+                    crawled.append(link)
             except ValueError as e:
                 logger.warning(f"Invalid URL for crawling {url}: {e}")
             except Exception as e:

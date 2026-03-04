@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
 
+from seri_db.sqlite_manager import manager
 from seri_scraper.core import WebScraper
 from seri_tools import DictionarySearch, MathSolver
 from seri_utils.config import SettingsConfig
@@ -26,19 +27,32 @@ from seri_utils.constant import (
     _HIGH_WORD_COUNT,
     _QUERY_MINIMUM_LENGTH_LIMIT,
     _SMALL_WORD_COUNT,
+    DICTIONARY_PREFIXES,
+    DICTIONARY_TRIGGERS,
+    ENTITY_HONORIFICS,
+    INFOBOX_BLACKLIST,
+    INFOBOX_ENTITY_TRIGGERS,
+    INFOBOX_PREFIXES,
+    MATH_AMBIGUOUS,
+    MATH_STRONG,
+    MATH_WEAK,
+    PREFIXES,
+    STOP_WORDS,
+    SUFFIXES,
     TIER_1_DOMAINS,
     TIER_2_DOMAINS,
     TIER_3_DOMAINS,
+    WORD_PROBLEM_SIGNALS,
 )
 from seri_utils.error import APIQuotaExceeded, RobotsTxtBlocked
 from seri_utils.models import (
     EngineType,
+    MathSolution,
     QueryIntent,
     ResultType,
     SearchData,
     SearchResult,
 )
-from seri_utils.utils import normalize_url
 
 from .duckduckgo import DuckDuckGoOperators, DuckDuckGoSearch
 from .fastrank import FastRanker
@@ -47,17 +61,6 @@ from .wikidata import WikidataSearch
 from .wikipedia import WikipediaSearch
 from .youtube import YouTubeSearch
 
-# Pre-compiled patterns (Global scope for speed)
-# QUESTION_PATTERNS = {
-#     'who': re.compile(r'\b(who|who is|who was|who are|biography|profile|founder|ceo|author)\b', re.IGNORECASE),
-#     'what': re.compile(r'\b(what|what is|what are|what does|define|meaning|definition)\b', re.IGNORECASE),
-#     'where': re.compile(r'\b(where|where is|where was|location|located|address|coordinates)\b', re.IGNORECASE),
-#     'when': re.compile(r'\b(when|when was|when did|date|year|timeline)\b', re.IGNORECASE),
-#     'why': re.compile(r'\b(why|why does|reason|cause|purpose)\b', re.IGNORECASE),
-#     'how': re.compile(r'\b(how|how to|how does|how is|tutorial|guide|steps)\b', re.IGNORECASE),
-# }
-
-# PROPER_NOUN_PATTERN = re.compile(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b')
 CURRENT_YEAR = datetime.now().year
 RECENT_YEARS = {str(CURRENT_YEAR), str(CURRENT_YEAR + 1), str(CURRENT_YEAR - 1)}
 
@@ -83,6 +86,7 @@ def calculate_trust_score(domain: str, result_type: ResultType = ResultType.WEB)
 
 class SmartSearch:
     def __init__(self, config: SettingsConfig | None = None):
+        self.db = manager
         self.config = config or SettingsConfig()
         self.google = GoogleSearch(self.config)
         self.ddg = DuckDuckGoSearch(self.config)
@@ -96,45 +100,113 @@ class SmartSearch:
         self._results_buffer: list[SearchResult] = []
         self._youtube_quota_exhausted = False
 
+    def _is_likely_named_entity(self, words: list[str], q: str, original_query: str) -> bool:
+        """
+        Heuristic: detect if the query refers to a proper noun / named entity
+        suitable for a Wikipedia infobox lookup.
+
+        Args:
+            words:          pre-split lowercased words (from q)
+            q:              lowercased query string
+            original_query: raw query before lowercasing (needed for title-case check)
+        """
+        if not words:
+            return False
+
+        # Honorific as first word is a strong signal
+        if words[0] in ENTITY_HONORIFICS:
+            return True
+
+        # Title-case check on original (lowercasing destroys the signal)
+        original_words = [w for w in original_query.split() if w]
+        title_case_count = sum(1 for w in original_words if w[0].isupper())
+        total = len(original_words)
+
+        # Single capitalised word — "Python", "France", "Einstein"
+        if total == 1 and title_case_count == 1:
+            return True
+
+        # Most words capitalised → proper name or titled entity
+        if total >= 2 and title_case_count >= total - 1:
+            return True
+
+        # Entity keyword anywhere in query
+        return any(trigger in q for trigger in INFOBOX_ENTITY_TRIGGERS)
+
     def _classify_query_type(self, query: str) -> str:
         """
+        Classifies a query into one of the following types.
+
         Returns:
-            "dictionary", "math", "word_problem", "search", "mixed"
+            "dictionary"   - single word or short definition lookup
+            "math"         - pure calculation or expression
+            "word_problem" - narrative math problem
+            "infobox"      - wikipedia entity / infobox lookup
+            "search"       - general web/knowledge search
         """
         q = query.lower().strip()
+        words = q.split()
+        word_count = len(words)
 
-        # Dictionary signals (strong)
-        if (
-            len(q.split()) <= 3
-            and (
-                "define" in q
-                or "meaning of" in q
-                or "what is" in q
-                or "what does" in q
-                or q.startswith(("who is ", "what is ", "define "))
-                or "pronunciation" in q
-                or "spell" in q
-            )
-        ):
-            # Very likely single-word or short-phrase definition
-            words = q.split()
-            if len(words) == 1 or (len(words) == 2 and words[0] in {"define", "meaning"}):
-                return "dictionary"
+        # Dictionary signals
+        has_dict_trigger = any(t in q for t in DICTIONARY_TRIGGERS)
+        has_dict_prefix = q.startswith(DICTIONARY_PREFIXES)
+        is_short = word_count <= 4
+
+        # Bare single word or "define <word>" / "meaning <word>"
+        is_bare_lookup = (
+            word_count == 1
+            or (word_count == 2 and words[0] in {"define", "meaning", "spell", "pronounce", "means"})
+        )
+
+        # Infobox signals
+        # "who is X" / "Albert Einstein" should be infobox, not dictionary
+        is_named_entity = self._is_likely_named_entity(words, q, query)
+        has_infobox_prefix = q.startswith(INFOBOX_PREFIXES)
+
+        if query.lower().strip() in INFOBOX_BLACKLIST:
+            is_named_entity = False
+            has_infobox_prefix = False
+
+        # - bare proper name:  "Albert Einstein"     → is_named_entity=True,  no prefix needed
+        # - prefixed query:    "who is Elon Musk"    → has_infobox_prefix=True, entity confirmed
+        # - entity trigger:    "python programming language" → is_named_entity=True via trigger
+        # Guard: never steal a dict lookup ("meaning of X", "define X", single bare word)
+        if (is_named_entity or has_infobox_prefix) and not has_dict_trigger and not is_bare_lookup:
+            return "infobox"
+
+        if is_bare_lookup or (is_short and (has_dict_trigger or has_dict_prefix)):
+            return "dictionary"
 
         # Math / calculation signals
-        math_indicators = {
-            "calculate", "solve", "find", "how much", "how many", "what is",
-            "equals", "sum", "difference", "product", "quotient", "times",
-            "divided by", "plus", "minus", "integral", "derivative", "∫", "d/d"
-        }
-        has_math_word = any(word in q for word in math_indicators)
-        has_numbers = bool(re.search(r'\d', q))
-        has_operators = bool(re.search(r'[+\-*/=]', q))
+        has_numbers   = bool(re.search(r'\b\d+\.?\d*\b', q))  # whole numbers only, avoids version strings
+        has_operators = bool(re.search(r'(?<![a-zA-Z])[+\-*/^=](?![a-zA-Z])', q))  # avoids hyphenated words
+        has_strong    = any(t in q for t in MATH_STRONG)
+        has_weak      = any(t in q for t in MATH_WEAK)
+        has_ambiguous = any(t in q for t in MATH_AMBIGUOUS)
 
-        if has_numbers and (has_math_word or has_operators):
-            if "=" in q or "find" in q or "solve" in q or "what" in q:
-                return "word_problem" if len(q.split()) > 6 else "math"
-            return "math"
+        # Strong math word alone is enough
+        is_math = (
+            has_strong
+            or (has_numbers and has_operators)
+            or (has_numbers and has_weak)
+            or (has_operators and has_weak)
+        )
+
+        # Ambiguous words only count with number + operator together
+        if not is_math and has_ambiguous:
+            is_math = has_numbers and has_operators
+
+        if is_math:
+            # Determine subtype
+            has_word_problem_signal = any(t in q for t in WORD_PROBLEM_SIGNALS)
+            is_narrative = has_word_problem_signal or word_count > 8
+
+            # Override: short expressions are always pure math regardless
+            is_pure_expression = bool(re.search(r'\d+\s*[+\-*/^]\s*\d+', q))
+            if is_pure_expression:
+                return "math"
+            return "word_problem" if is_narrative else "math"
 
         # Default to normal search
         return "search"
@@ -233,103 +305,6 @@ class SmartSearch:
         )
 
         return intent
-    # def _analyze_query_advanced(self, query: str) -> QueryIntent:
-    #     intent = QueryIntent()
-    #     q_raw = query.strip()
-    #     if not q_raw:
-    #         return intent
-
-    #     # Fast path: minimal normalization only when necessary
-    #     if q_raw.islower() or q_raw.isupper():
-    #         words_raw = q_raw.split()
-    #         q_norm = " ".join(w.capitalize() if w.lower() not in STOP_WORDS else w for w in words_raw)
-    #     else:
-    #         q_norm = q_raw
-
-    #     q_lower = q_norm.lower()
-    #     words = q_norm.split()
-    #     word_set = set(words)  # one-time set creation for fast lookups
-
-    #     # 1. Question Type
-    #     for qtype, pattern in QUESTION_PATTERNS.items():
-    #         if pattern.search(q_norm):
-    #             intent.question_type = qtype
-    #             if q_lower.startswith(qtype):
-    #                 intent.confidence += 0.2
-    #             break
-
-    #     # 2. Entity Extraction
-    #     candidates = PROPER_NOUN_PATTERN.findall(q_norm)
-    #     filtered_entities = [
-    #         ent for ent in candidates
-    #         if ent.lower() not in STOP_WORDS and ent.lower() not in {'who', 'what', 'where', 'when', 'why', 'how'}
-    #     ]
-
-    #     if not filtered_entities and len(words) > 1:
-    #         meaningful = [w for w in words[1:] if len(w) > 2 and w.lower() not in STOP_WORDS]
-    #         if meaningful:
-    #             filtered_entities = [meaningful[-1]]
-
-    #     intent.entities = filtered_entities[:_ENTITY_COUNT_NUMBER]
-
-    #     # 3. Type & Engine Routing
-    #     if intent.question_type == 'who':
-    #         intent.primary_type = 'person'
-    #         intent.optimal_engines = [EngineType.WIKIPEDIA, EngineType.GOOGLE]
-    #         intent.max_results = 8
-    #         intent.needs_wiki = True
-    #     elif intent.question_type == 'where':
-    #         intent.primary_type = 'location'
-    #         intent.optimal_engines = [EngineType.GOOGLE, EngineType.DDG]
-    #         intent.rank_by = ['trust_score']
-    #     elif (not intent.question_type or intent.question_type == 'what') and intent.entities:
-    #         intent.primary_type = 'entity'
-    #         intent.needs_wiki = True
-    #         intent.max_results = 12
-
-    #     # 4. Temporal (fast set intersection)
-    #     if word_set & (RECENT_YEARS | {"latest", "recent", "current", "now", "today", "news"}):
-    #         intent.temporal = "recent"
-    #     elif word_set & {"history", "historical", "past", "ancient", "origin", "born", "died"}:
-    #         intent.temporal = "historical"
-
-    #     # 5. Specificity & Complexity
-    #     word_count = len(words)
-    #     entity_count = len(intent.entities)
-    #     has_question = bool(intent.question_type)
-
-    #     if entity_count >= 2 or (word_count <= 7 and has_question):
-    #         intent.specificity = "high"
-    #     elif entity_count >= 1 or (word_count <= 12 and has_question):
-    #         intent.specificity = "medium"
-    #     else:
-    #         intent.specificity = "low"
-
-    #     if word_count > _HIGH_WORD_COUNT or entity_count >= 3:
-    #         intent.complexity = "complex"
-    #     elif word_count < _SMALL_WORD_COUNT or intent.specificity == "high":
-    #         intent.complexity = "simple"
-    #     else:
-    #         intent.complexity = "moderate"
-
-    #     # 6. Resource Strategy
-    #     if intent.specificity == "high" or has_question:
-    #         intent.max_results = 12
-    #         intent.crawl_depth = 0
-    #         intent.needs_wiki = True
-    #     else:
-    #         intent.max_results = 25
-    #         intent.needs_crawl = True
-
-    #     # 7. Confidence
-    #     conf = 0.30
-    #     if has_question: conf += 0.25
-    #     if entity_count > 0:conf += 0.20
-    #     if intent.specificity == "high": conf += 0.15
-    #     if intent.temporal: conf += 0.10
-    #     intent.confidence = min(1.0, conf)
-
-    #     return intent
 
     def _collect_from_engine_sync(
         self, source: str, results: list[dict[str, Any]], result_type: ResultType
@@ -343,6 +318,9 @@ class SmartSearch:
 
             try:
                 domain = urlparse(url).netloc.lower()
+                thumbnail = None
+                if source == "youtube":
+                    thumbnail = r.get('raw', '').get('snippet', '').get('thumbnails', '').get('high', '').get('url', None)
                 # snippet = r.get("snippet", r.get("description", r.get("source", "")))
                 collected.append(
                     SearchResult(
@@ -354,6 +332,7 @@ class SmartSearch:
                         trust_score=calculate_trust_score(domain, result_type),
                         metadata={"published_at": r.get("published_at")},
                         result_type=result_type,
+                        thumbnail=thumbnail or None
                     )
                 )
             except Exception as e:
@@ -376,11 +355,45 @@ class SmartSearch:
 
         return sorted(self._results_buffer, key=sort_key, reverse=("date" in rank_by))
 
-    async def get_page_content(
+    def extract_word(self, query: str) -> str | None:
+        """
+        Extracts the key word/phrase from a natural language query.
+
+        Args:
+            query: Raw user query string.
+
+        Returns:
+            Extracted word or phrase, or None if extraction fails.
+        """
+        text = query.lower().strip()
+
+        # Strip punctuation at the end (e.g. "what is a dog?")
+        text = re.sub(r"[^\w\s]+$", "", text).strip()
+
+        # Remove known prefixes
+        for prefix in PREFIXES:
+            text, n = re.subn(r"^" + prefix, "", text)
+            if n:
+                break  # Only strip one prefix
+
+        # Remove known suffixes
+        for suffix in SUFFIXES:
+            text, n = re.subn(suffix + r"$", "", text)
+            if n:
+                break  # Only strip one suffix
+
+        # Remove any remaining leading/trailing stop words
+        words = text.strip().split()
+        while words and words[0] in STOP_WORDS:
+            words.pop(0)
+        while words and words[-1] in STOP_WORDS:
+            words.pop()
+
+        return " ".join(words) if words else None
+
+    def get_page_content(
         self,
         url: str,
-        max_depth: int = 0,              # default: just the page itself
-        max_pages: int = 1,
         prefer_markdown: bool = True,
         timeout_sec: int = 18,
     ) -> dict[str, Any] | None:
@@ -400,11 +413,9 @@ class SmartSearch:
             "from_cache": bool
         }
         """
-        normalized_url = normalize_url(url)
-
         # 1. Fast path: check cache first
-        cached = self.web.get_cached_page(normalized_url)
-        if cached and cached.get("plain_text"):
+        cached = self.db.get_scraped_page(url)
+        if cached:
             return {
                 "url": url,
                 "final_url": cached.get("url", url),
@@ -424,10 +435,8 @@ class SmartSearch:
             scraped_urls = []
 
             # We consume only one iteration — safe even if depth > 0
-            scraped_urls = await self.web.scrape(           # ← add await
-                start_url=normalize_url(url),
-                max_depth=max_depth,
-                max_pages=max_pages,
+            scraped_urls = self.web.scrape(
+                url=url,
                 skip_unchanged=True
             )
 
@@ -440,7 +449,7 @@ class SmartSearch:
                 }
 
             # Get the freshly stored content
-            fresh = self.web.get_cached_page(normalized_url)
+            fresh = self.db.get_scraped_page(url)
             if not fresh or not fresh.get("plain_text"):
                 return {
                     "url": url,
@@ -480,15 +489,13 @@ class SmartSearch:
                 "from_cache": False
             }
 
-    async def get_page_content_lazy(
+    def get_page_content_lazy(
         self,
         url: str,
     ) -> dict[str, Any] | None:
         """Even stricter version: only the exact page, aggressive timeout."""
-        return await self.get_page_content(
+        return self.get_page_content(
             url=url,
-            max_depth=0,
-            max_pages=1,
             timeout_sec=14,
             prefer_markdown=True,
         )
@@ -554,7 +561,7 @@ class SmartSearch:
 
         if selected_engine == EngineType.DDG:
             try:
-                ddg_results = self.ddg.search(SearchData(query, max_results=max_results, user_id=user_id))
+                ddg_results = self.ddg.search(SearchData(query, max_results=min(max_results, 10), user_id=user_id))
                 self._results_buffer.extend(
                     self._collect_from_engine_sync("ddg", ddg_results, ResultType.WEB)
                 )
@@ -606,9 +613,10 @@ class SmartSearch:
                             url=url,
                             snippet=img.get("source", "")[:500],
                             domain=domain,
-                            source="ddg_images",
+                            source="images",
                             trust_score=calculate_trust_score(domain, ResultType.IMAGES),
                             result_type=ResultType.IMAGES,
+                            thumbnail=img.get('thumbnail', None)
                         )
                     )
                 except Exception as e:
@@ -668,7 +676,7 @@ class SmartSearch:
         return self._results_buffer[:max_results]
 
     # Main Smart Search Method
-    async def smart_search(
+    def smart_search(
         self,
         query: str,
         max_results: int = 20,
@@ -785,7 +793,7 @@ class SmartSearch:
         # 5. Deep crawl if needed
         if intent.needs_crawl and results["web"]:
             top_results = results["web"][: min(5, len(results["web"]))]
-            await self._deep_crawl_top_results(top_results)
+            self._deep_crawl_top_results(top_results)
 
         # Final trimming to ensure balanced results
         results["web"] = results["web"][:max_results]
@@ -800,7 +808,7 @@ class SmartSearch:
         )
         return results
 
-    async def advanced_smart_search(
+    def advanced_smart_search(
         self,
         query: str,
         max_results: int = 20,
@@ -846,7 +854,7 @@ class SmartSearch:
 
         # Step 1: Perform standard smart search
         try:
-            results = await self.smart_search(query=query, max_results=max_results, user_id=user_id)
+            results = self.smart_search(query=query, max_results=max_results, user_id=user_id)
         except Exception as e:
             logger.error(f"Smart search failed in advanced_smart_search: {e}")
             raise RuntimeError(f"Failed to perform smart search: {e}") from e
@@ -912,6 +920,96 @@ class SmartSearch:
 
         return ranked_results
 
+    def auto_search(
+        self,
+        query: str,
+        max_results: int = 10,
+        include_web: bool = True,
+        include_images: bool | None = False,
+        include_videos: bool | None = False,
+        include_wiki: bool | None = False,
+        user_id: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Smart auto-router: dictionary/math/infobox for simple queries, full smart_search otherwise.
+        If include_images/videos/wiki are True, forces smart_search (with media enabled).
+
+        Args:
+            query: Search query
+            max_results: Target number of results per category
+            include_web: Whether to include web search results
+            include_images: Whether to include image search (None = auto-detect)
+            include_videos: Whether to include video search (None = auto-detect)
+            include_wiki: Whether to include Wikipedia (None = auto-detect)
+            user_id: Whether to store a particular request to the affiliated user.
+
+        Returns:
+            Dictionary of {'mode': 'dictionary|math|infobox|search', result: dict[str, Any]}
+        """
+        query = query.strip()
+        if not query:
+            return {"mode": "error", "error": "Query cannot be empty"}
+
+        query_type = self._classify_query_type(query)
+        logger.info(f"Auto-detected query type: {query_type} for '{query}'")
+
+        has_media_request = include_images or include_videos or include_wiki
+
+        # Case 1: Pure dictionary/math → only if no media requested
+        if query_type == "dictionary" and not has_media_request:
+            word = self.extract_word(query) or query.strip()
+            try:
+                return {
+                    "mode": "dictionary",
+                    "word": word,
+                    "result": self.dictionary.get_definition(word)
+                }
+            except Exception as e:
+                logger.error(f"Dictionary failed for '{word!r}', falling back to search: {e}")
+                # Don't error out — fallback to search
+
+        elif query_type in ("math", "word_problem") and not has_media_request:
+            try:
+                response = self.math_solver.calculate(
+                    query,
+                    mode = query_type if query_type != 'math' else 'auto'
+                )
+                return {
+                    "mode": query_type,
+                    "result": response.to_dict() if isinstance(response, MathSolution) else response.solutions[0].to_dict()
+                }
+            except Exception as e:
+                logger.error(f"Math solver failed for '{query!r}', falling back to search: {e}")
+                # fallback
+
+        elif query_type == 'infobox' and not has_media_request:
+            try:
+                resolved_title = self.wiki.resolve_wikipedia_title(query, user_id=user_id)
+                logger.info(f"Infobox title resolved: {query!r} → {resolved_title!r}")
+                return {
+                    'mode': 'infobox',
+                    "result": self.wiki.get_infobox_with_summary(title=resolved_title, user_id=user_id)
+                }
+            except Exception as e:
+                logger.error(f"Wikipedia Infobox failed for '{query!r}', falling back to search: {e}'")
+                # fallback
+
+        # Case 2: Media requested OR general search OR fallback
+        # mode = "search" if query_type == "search" or has_media_request else 'search'
+        try:
+            smart_result = self.smart_search(
+                query=query,
+                max_results=max_results,
+                include_web=include_web,
+                include_images=include_images,
+                include_videos=include_videos,
+                include_wiki=include_wiki,
+                user_id=user_id,
+            )
+            return {"mode": 'search', "result": smart_result}
+        except Exception as e:
+            logger.error(f"Smart search fallback failed: {e}")
+            return {"mode": 'search', "error": str(e), "result": None}
 
     # Legacy/Specialized Search Methods
     def search_academic(
@@ -1017,7 +1115,7 @@ class SmartSearch:
         ]
 
     # Utility Methods
-    async def _deep_crawl_top_results(self, results: list[SearchResult]):
+    def _deep_crawl_top_results(self, results: list[SearchResult]):
         """Fetch full text for top results — async version"""
         for r in results:
             if r.result_type not in ("web", "pdf", "wiki"):
@@ -1025,15 +1123,15 @@ class SmartSearch:
 
             try:
                 # We only want to scrape the starting page → max_depth=0, max_pages=1
-                scraped_urls = await self.web.scrape(
-                    start_url=r.url,
-                    max_depth=0,
-                    max_pages=1,
+                scraped_urls = self.web.scrape(
+                    url=r.url,
                     skip_unchanged=True
                 )
 
                 # Optional: log how many pages were actually processed
                 # (usually 0 or 1 in this case)
+                if not scraped_urls:
+                    return
                 logger.debug(f"Crawled {len(scraped_urls)} page(s) for {r.url}")
 
             except Exception as e:
@@ -1044,7 +1142,7 @@ class SmartSearch:
         texts = {}
         for r in results:
             try:
-                cached = self.web.get_cached_page(r.url)
+                cached = self.db.get_scraped_page(r.url)
                 if cached and cached.get("plain_text"):
                     texts[r.url] = cached["plain_text"][:100_000]
             except Exception as e:

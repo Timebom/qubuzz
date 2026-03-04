@@ -34,6 +34,7 @@ from typing import Any
 
 from ddgs import DDGS
 from seri_db import SQLiteManager
+from seri_db.sqlite_manager import manager
 from seri_scraper.core import WebScraper
 from seri_scraper.robots import can_fetch
 from seri_utils.config import SettingsConfig
@@ -761,12 +762,15 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
 
         try:
             # Crawl a single page and get the cached record
-            crawl_generator = scraper.scrape(url, max_depth=0, max_pages=1)
-            scraped_url = next(crawl_generator, None)
-            if not scraped_url:
+            crawl_generator = scraper.scrape(url)
+            if not crawl_generator:
                 return None
+            link = crawl_generator.get('url')
 
-            page_data = scraper.get_cached_page(scraped_url)
+            page_data = None
+            if isinstance(link, str):
+                page_data = manager.get_scraped_page(link)
+
             if not page_data:
                 return None
 
@@ -774,7 +778,7 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
             return {
                 "title": page_data.get("title", ""),
                 "description": page_data.get("plain_text", "")[:500],
-                "url": scraped_url,
+                "url": url,
             }
         except ValueError as e:
             logger.warning(f"Invalid URL for infobox {url}: {e}")
@@ -887,14 +891,17 @@ class DuckDuckGoAPI(_DuckDuckGoBase):
             return []
 
         urls = [r["url"] for r in results[:max_crawl] if r.get("url")]
-        crawled = []
+        crawled: list[str] = []
 
         for url in urls:
             try:
-                crawl_generator = scraper.scrape(url, max_depth=0, max_pages=1)
-                for crawled_url in crawl_generator:
-                    crawled.append(crawled_url)
+                crawl_generator = scraper.scrape(url)
+                if not crawl_generator:
                     break
+                link = crawl_generator.get('url')
+
+                if isinstance(link, str):
+                    crawled.append(link)
             except ValueError as e:
                 logger.warning(f"Invalid URL for crawling {url}: {e}")
             except Exception as e:

@@ -20,12 +20,9 @@ Unified into FastRanker class for precomputation and reuse.
 import re
 from collections import Counter, defaultdict
 
+from seri_utils.constant import STOP_WORDS_EXTENDED
 from seri_utils.models import SearchResult
 
-STOP_WORDS = {'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her',
-              'was', 'one', 'our', 'out', 'day', 'get', 'has', 'him', 'his', 'how', 'its',
-              'look', 'man', 'new', 'now', 'old', 'see', 'two', 'way', 'who', 'boy', 'did',
-              'let', 'put', 'say', 'she', 'too', 'use', 'what'}
 
 class FastRanker:
     """Precomputes doc stats for fast, reusable BM25 + MMR + trust fusion ranking."""
@@ -75,7 +72,7 @@ class FastRanker:
     def _clean_text(text: str) -> str:
         """Fast text preprocessing with safety."""
         text = re.sub(r'[^\w\s]', ' ', text.lower())
-        return ' '.join(w for w in text.split() if len(w) > 2 and w not in STOP_WORDS)
+        return ' '.join(w for w in text.split() if len(w) > 2 and w not in STOP_WORDS_EXTENDED)
 
     def _bm25_scores(self, q_terms: set, k1: float = 1.5, b: float = 0.75) -> list[tuple[float, int]]:
         """Compute BM25 using precomputes."""
