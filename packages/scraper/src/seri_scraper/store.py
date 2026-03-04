@@ -11,235 +11,103 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
+"""
+Ultra-simple synchronous page storage to SQLite.
+Single insert only — no batching or buffering.
+"""
 
-import asyncio
+import hashlib
 import logging
-from typing import Any
 
 from seri_db import SQLiteManager
 from seri_utils.models import PageData
-from seri_utils.utils import content_hash
+from seri_utils.utils import content_hash  # assuming this exists; fallback below if needed
 
 logger = logging.getLogger(__name__)
 
 
 class PageStorer:
-    """Handles batching and writing to SQLite"""
+    """Handles storing one scraped page at a time."""
 
-    def __init__(self, batch_size: int = 50):
-        """
-        Initialize the page storer.
-
-        Args:
-            batch_size: Number of pages to batch before flushing
-
-        Raises:
-            RuntimeError: If database cannot be initialized
-        """
+    def __init__(self):
         try:
             self.db = SQLiteManager()
-            logger.info("SQLiteManager initialized successfully")
+            logger.info("SQLiteManager initialized")
         except Exception as e:
-            error_msg = f"Cannot initialize database: {type(e).__name__}: {e}"
-            logger.error(error_msg)
-            raise RuntimeError(error_msg) from e
+            msg = f"Failed to initialize database: {type(e).__name__}: {e}"
+            logger.error(msg)
+            raise RuntimeError(msg) from e
 
-        self._buffer: list[dict[str, Any]] = []
-        self._lock = asyncio.Lock()
-        self.BATCH_SIZE = max(1, batch_size)  # Ensure positive batch size
-        self._total_stored = 0
-        self._total_skipped = 0
-
-        logger.info(f"PageStorer initialized with batch_size={self.BATCH_SIZE}")
-
-    async def store_page(
+    def store_page(
         self,
         page_data: PageData,
         skip_unchanged: bool = True
     ) -> bool:
         """
-        Store a page in the database (batched).
-
-        Args:
-            page_data: Page data to store
-            skip_unchanged: Skip if content hash matches existing page
-
-        Returns:
-            bool: True if stored, False if skipped
+        Store a single page. Returns True if stored, False if skipped (unchanged).
 
         Raises:
-            ValueError: If page_data is invalid
-            RuntimeError: On database errors
+            ValueError: invalid data
+            RuntimeError: DB error
         """
         if not page_data.url:
             raise ValueError("page_data.url cannot be empty")
 
         try:
-            # Calculate content hash if we have HTML content
             chash = None
             if page_data.html_content:
-                try:
-                    chash = content_hash(page_data.html_content)
-                except Exception as e:
-                    logger.warning(f"Failed to compute content hash for {page_data.url}: {e}")
+                chash = content_hash(page_data.html_content)
+            elif page_data.plain_text:
+                # fallback hash if no html
+                chash = hashlib.sha256(page_data.plain_text.encode('utf-8', errors='replace')).hexdigest()
 
-            # Check if content is unchanged
+            # Optional skip if unchanged
             if skip_unchanged and chash:
-                try:
-                    existing = self.db.get_scraped_page(page_data.url)
-                    if existing and existing.get("content_hash") == chash:
-                        logger.debug(f"Skipping unchanged page: {page_data.url}")
-                        self._total_skipped += 1
-                        return False
-                except Exception as e:
-                    logger.warning(f"Error checking existing page {page_data.url}: {e}")
-                    # Continue with storing
+                existing = self.db.get_scraped_page(page_data.url)
+                if existing and existing.get("content_hash") == chash:
+                    logger.debug(f"Skipping unchanged page: {page_data.url}")
+                    return False
 
-            # Prepare page data for storage
-            page = {
-                "url": page_data.url,
-                "html_content": page_data.html_content,
-                "plain_text": page_data.plain_text,
-                "markdown_content": page_data.markdown_content,
-                "json_structure": page_data.json_structure,
-                "title": page_data.title,
-                "content_hash": chash,
-                "links": page_data.links,
-                "status_code": page_data.status_code,
-            }
+            # Prepare minimal data
+            to_save = PageData(
+                url=page_data.url,
+                title=page_data.title or "",
+                html_content=page_data.html_content,
+                plain_text=page_data.plain_text or "",
+                markdown_content=page_data.markdown_content,
+                content_hash=chash,
+                status_code=page_data.status_code or 0,
+                # links omitted — single page, no need
+            )
 
-            # Add to buffer
-            async with self._lock:
-                self._buffer.append(page)
-                buffer_size = len(self._buffer)
-
-                # Flush if buffer is full
-                if buffer_size >= self.BATCH_SIZE:
-                    await self._flush_locked()
-
-            logger.debug(f"Buffered page: {page_data.url} (buffer: {buffer_size}/{self.BATCH_SIZE})")
+            self.db.save_scraped_page(to_save)
+            logger.info(f"Stored page: {page_data.url}")
             return True
 
         except ValueError:
-            raise  # Re-raise validation errors
-
-        except Exception as e:
-            error_msg = f"Error storing page {page_data.url}: {type(e).__name__}: {e}"
-            logger.error(error_msg)
-            raise RuntimeError(error_msg) from e
-
-    async def flush(self):
-        """Flush buffered pages to database (public method with locking)"""
-        async with self._lock:
-            await self._flush_locked()
-
-    async def _flush_locked(self):
-        """Internal flush method (must be called with lock held)"""
-        if not self._buffer:
-            logger.debug("Flush called but buffer is empty")
-            return
-
-        items = self._buffer.copy()
-        self._buffer.clear()
-
-        logger.info(f"Flushing {len(items)} pages to database...")
-
-        try:
-            # Store each item
-            stored_count = 0
-            failed_count = 0
-
-            for item in items:
-                try:
-                    self.db.save_scraped_page(PageData(
-                        url=item['url'],
-                        title=item.get('title'),
-                        html_content=item.get('html_content'),
-                        plain_text=item.get('plain_text'),
-                        markdown_content=item.get('markdown_content'),
-                        json_structure=item.get('json_structure'),
-                        content_hash=item.get('content_hash'),
-                        links=item.get('links'),
-                        status_code=item.get('status_code')
-                    ))
-                    stored_count += 1
-                except Exception as e:
-                    logger.error(f"Failed to save page {item.get('url', 'unknown')}: {e}")
-                    failed_count += 1
-                    # Re-add failed items to buffer for retry
-                    self._buffer.append(item)
-
-            self._total_stored += stored_count
-
-            logger.info(
-                f"Flush complete: {stored_count} stored, {failed_count} failed. "
-                f"Total stored: {self._total_stored}, skipped: {self._total_skipped}"
-            )
-
-            if failed_count > 0:
-                logger.warning(
-                    f"{failed_count} pages failed to save and were re-buffered for retry"
-                )
-
-        except Exception as e:
-            error_msg = f"Batch write failed: {type(e).__name__}: {e}"
-            logger.error(error_msg)
-            # Re-add all items to buffer
-            async with self._lock:
-                self._buffer.extend(items)
-            raise RuntimeError(error_msg) from e
-
-    def get_scraped_page(self, url: str) -> dict | None:
-        """
-        Retrieve a previously scraped page.
-
-        Args:
-            url: URL to retrieve
-
-        Returns:
-            dict | None: Page data or None if not found
-        """
-        if not url:
-            logger.warning("get_scraped_page called with empty URL")
-            return None
-
-        try:
-            page = self.db.get_scraped_page(url)
-
-            if page:
-                logger.debug(f"Retrieved cached page: {url}")
-            else:
-                logger.debug(f"No cached page found for: {url}")
-
-            return page
-
-        except Exception as e:
-            logger.error(f"Error retrieving page {url}: {type(e).__name__}: {e}")
-            return None
-
-    def get_stats(self) -> dict[str, int]:
-        """Get storage statistics"""
-        return {
-            "total_stored": self._total_stored,
-            "total_skipped": self._total_skipped,
-            "buffer_size": len(self._buffer),
-            "batch_size": self.BATCH_SIZE,
-        }
-
-    async def close(self):
-        """Close the storer and flush any remaining data"""
-        try:
-            await self.flush()
-            logger.info("PageStorer closed and flushed")
-        except Exception as e:
-            logger.error(f"Error during close: {e}")
             raise
 
-    async def __aenter__(self):
-        """Async context manager entry"""
-        return self
+        except Exception as e:
+            msg = f"Failed to store page {page_data.url}: {type(e).__name__}: {e}"
+            logger.error(msg)
+            raise RuntimeError(msg) from e
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Async context manager exit"""
-        await self.close()
-        return False  # Don't suppress exceptions
+    def get_scraped_page(self, url: str) -> dict | None:
+        """Retrieve existing page data (for checking duplicates or debugging)."""
+        if not url:
+            return None
+        try:
+            return self.db.get_scraped_page(url)
+        except Exception as e:
+            logger.error(f"Failed to retrieve {url}: {e}")
+            return None
+
+    def close(self):
+        """Optional: close DB connection if SQLiteManager supports it."""
+        try:
+            # If SQLiteManager has a close() method, call it
+            if hasattr(self.db, 'close'):
+                self.db.close()
+            logger.debug("PageStorer closed")
+        except Exception as e:
+            logger.warning(f"Error closing DB: {e}")

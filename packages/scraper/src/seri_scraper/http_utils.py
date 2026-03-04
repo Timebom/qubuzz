@@ -1,9 +1,19 @@
-# seri_scraper/http_utils.py
 # Copyright 2025 Timebom (Shvet Saravade)
-# Licensed under the Apache License, Version 2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 """
-Reusable curl_cffi-based HTTP client with fallback to requests/aiohttp.
+Reusable curl_cffi-based HTTP client with fallback to requests.
 Designed to be imported and used by any scraper or fetcher.
 """
 
@@ -49,6 +59,11 @@ BROWSER_HEADERS_POOL = [
 BROWSER_IMPERSONATE = ['edge99', 'edge101', 'chrome99', 'chrome100', 'chrome101', 'chrome104', 'chrome107', 'chrome110', 'chrome116', 'chrome119', 'chrome120', 'chrome123', 'chrome124', 'chrome131', 'chrome133a', 'chrome136', 'chrome142', 'chrome99_android', 'chrome131_android', 'safari153', 'safari155', 'safari170', 'safari172_ios', 'safari180', 'safari180_ios', 'safari184', 'safari184_ios', 'safari260', 'safari2601', 'safari260_ios', 'firefox133', 'firefox135', 'firefox144', 'tor145', 'chrome', 'edge', 'safari', 'safari_ios', 'safari_beta', 'safari_ios_beta', 'chrome_android', 'firefox', 'safari15_3', 'safari15_5', 'safari17_0', 'safari17_2_ios', 'safari18_0', 'safari18_0_ios', 'safari18_4', 'safari18_4_ios']
 
 
+def _pick_impersonate(impersonate: str | None) -> BrowserTypeLiteral:
+    choice = impersonate if impersonate in BROWSER_IMPERSONATE else random.choice(BROWSER_IMPERSONATE)
+    return typing.cast("BrowserTypeLiteral", choice)
+
+
 def create_curl_session(
     config: SettingsConfig | None = None,
     impersonate: str | None = 'chrome110',
@@ -92,43 +107,27 @@ def create_curl_session(
 
 async def async_create_curl_session(
     config: SettingsConfig | None = None,
-    impersonate: str | None = 'chrome110',
+    impersonate: str | None = "chrome110",
     timeout: int = 15,
-    headers: dict | None = None,
+    extra_headers: dict | None = None,
 ) -> curl_requests.AsyncSession:
-    """
-    Create a curl_cffi session with browser impersonation.
-
-    Returns:
-        curl_requests.Session
-    """
+    """Create an async curl_cffi AsyncSession. Raises RuntimeError on failure."""
     config = config or SettingsConfig()
-    valid_impersonate: BrowserTypeLiteral = 'chrome110'
-    if impersonate and impersonate in BROWSER_IMPERSONATE:
-        valid_impersonate = typing.cast("BrowserTypeLiteral", impersonate or random.choice(BROWSER_IMPERSONATE))
-    else:
-        valid_impersonate = typing.cast("BrowserTypeLiteral", random.choice(BROWSER_IMPERSONATE))
-
     try:
         session = curl_requests.AsyncSession(
-            impersonate=valid_impersonate,
+            impersonate=_pick_impersonate(impersonate),
             timeout=timeout or config.timeout,
         )
-
-        # Apply random browser-like headers
-        base_headers = random.choice(BROWSER_HEADERS_POOL).copy()
-        if headers:
-            base_headers.update(headers)
-        base_headers["User-Agent"] = config.user_agent  # respect config override
-
-        session.headers.update(base_headers)
-
-        logger.debug(f"curl_cffi session created (impersonate={impersonate})")
+        headers = random.choice(BROWSER_HEADERS_POOL).copy()
+        if extra_headers:
+            headers.update(extra_headers)
+        headers["User-Agent"] = config.user_agent
+        session.headers.update(headers)
+        logger.debug(f"curl_cffi async session created (impersonate={impersonate})")
         return session
+    except Exception as exc:
+        raise RuntimeError(f"curl_cffi async session creation failed: {exc}") from exc
 
-    except Exception as e:
-        logger.warning(f"Failed to create curl_cffi session: {e}. Will fall back later.")
-        raise
 
 def get_with_curl(
     url: str,
@@ -186,7 +185,7 @@ def get_with_curl(
                 **kwargs,
             )
 
-        resp.raise_for_status()
+        # resp.raise_for_status()
         return resp
 
     except Exception as e:

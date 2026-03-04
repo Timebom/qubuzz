@@ -12,275 +12,103 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import asyncio
-import logging
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-import urllib.robotparser
-from collections import OrderedDict
-from functools import lru_cache
+"""
+Minimal synchronous robots.txt checker.
+Uses get_with_curl from http_utils.
+Fails closed: any problem → returns False (do not scrape).
+No cache, no async, no retries.
+"""
 
-import aiohttp
+import logging
+import urllib.parse
+import urllib.robotparser
+
 from seri_utils.constant import (
     _HTTP_400_BAD_REQUEST_ERROR,
     _HTTP_404_NOT_FOUND_ERROR,
     _HTTP_500_INTERNAL_SERVER_ERROR,
-    _MAX_CACHE_SIZE,
 )
+from seri_utils.error import NetworkError
+
+from .http_utils import get_with_curl
 
 logger = logging.getLogger(__name__)
 
-# Simple async cache for robots.txt content keyed by robots_url
-_robots_cache = OrderedDict()
-_robots_cache_lock = asyncio.Lock()
+USER_AGENT = "SeriBot"  # You can override this in config if needed later
 
 
-@lru_cache(maxsize=128)  # Increased cache size
-def can_fetch(
-    url: str,
-    user_agent: str = "SeriBot",
-    timeout: float = 5.0,
-    max_retries: int = 2
-) -> bool:
+def can_fetch(url: str, user_agent: str = USER_AGENT, timeout: float = 8.0) -> bool:
     """
-    Check robots.txt for a URL (synchronous version).
+    Check if robots.txt allows fetching the given URL.
 
     Returns:
-        bool: True if allowed or if robots.txt is unreachable (fail-open).
+        bool: True only if explicitly allowed by robots.txt.
+              False in ALL other cases:
+              - robots.txt fetch failed
+              - robots.txt parse failed
+              - explicitly disallowed
+              - bad HTTP status (except 404)
+              - timeout, network error, etc.
 
-    Note: This is a blocking call. Use acan_fetch for async contexts.
+    This is fail-closed: errors block scraping.
     """
     if not url:
-        logger.warning("can_fetch called with empty URL")
+        logger.warning("can_fetch called with empty URL → blocked")
         return False
 
     try:
-        parsed = urllib.parse.urlparse(url=url)
-    except Exception as e:
-        logger.error(f"Invalid URL for robots.txt check: {url}: {e}")
-        return False
+        parsed = urllib.parse.urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            logger.warning(f"Invalid URL structure: {url} → blocked")
+            return False
 
-    if not parsed.scheme or not parsed.netloc:
-        logger.warning(f"Invalid URL structure: {url}")
-        return False
+        robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
 
-    robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+        logger.debug(f"Checking robots.txt: {robots_url}")
 
-    try:
+        # Fetch robots.txt using our unified getter (curl_cffi → requests fallback)
+        resp = get_with_curl(
+            url=robots_url,
+            timeout=int(timeout),  # seconds, rounded
+            headers={"User-Agent": user_agent},
+        )
+
+        status = resp.status_code
+
+        if status == _HTTP_404_NOT_FOUND_ERROR:
+            logger.debug("No robots.txt found (404) → allowed")
+            return True
+
+        if status >= _HTTP_500_INTERNAL_SERVER_ERROR:
+            logger.warning(f"Server error {status} fetching robots.txt → blocked")
+            return False
+
+        if status >= _HTTP_400_BAD_REQUEST_ERROR:
+            logger.warning(f"Client error {status} fetching robots.txt → blocked")
+            return False
+
+        # Success: parse it
+        content = resp.text  # requests / curl_cffi both give .text
         rp = urllib.robotparser.RobotFileParser()
         rp.set_url(robots_url)
+        rp.parse(content.splitlines())
 
-        for attempt in range(max_retries + 1):
-            try:
-                req = urllib.request.Request(
-                    robots_url,
-                    headers={"User-Agent": user_agent}
-                )
-                with urllib.request.urlopen(req, timeout=timeout) as response:
-                    content = response.read().decode("utf-8", errors="ignore")
-                    rp.parse(content.splitlines())
+        allowed = rp.can_fetch(useragent=user_agent, url=url)
 
-                allowed = rp.can_fetch(useragent=user_agent, url=url)
+        if not allowed:
+            logger.info(f"robots.txt explicitly blocks {url} for {user_agent} → blocked")
+            return False
 
-                if not allowed:
-                    logger.info(f"robots.txt blocks {url} for {user_agent}")
-
-                return allowed
-
-            except urllib.error.HTTPError as e:
-                if e.code == _HTTP_404_NOT_FOUND_ERROR:
-                    # No robots.txt = allowed
-                    logger.debug(f"No robots.txt found for {parsed.netloc} (404)")
-                    return True
-                elif e.code >= _HTTP_500_INTERNAL_SERVER_ERROR and attempt < max_retries:
-                    # Retry on server errors
-                    logger.warning(f"Server error {e.code} fetching robots.txt, retry {attempt + 1}")
-                    time.sleep(2 ** attempt)
-                    continue
-                else:
-                    # Other errors = fail-open
-                    logger.debug(f"HTTP {e.code} for robots.txt at {robots_url}")
-                    return True
-
-            except urllib.error.URLError as e:
-                if attempt < max_retries:
-                    logger.warning(f"Network error fetching robots.txt: {e}, retry {attempt + 1}")
-                    time.sleep(2 ** attempt)
-                    continue
-                else:
-                    logger.debug(f"robots.txt unreachable for {parsed.netloc}: {e}")
-                    return True  # Fail-open
-
-            except Exception as e:
-                if attempt == max_retries:
-                    logger.warning(f"Error parsing robots.txt for {parsed.netloc}: {e}")
-                    return True  # Fail-open on parse errors
-                time.sleep(2 ** attempt)
-
-        # Should not reach here, but fail-open if we do
+        logger.debug(f"robots.txt allows {url}")
         return True
 
+    except NetworkError as e:
+        logger.error(f"Network error fetching robots.txt for {url}: {e} → blocked")
+        return False
+
     except Exception as e:
-        logger.error(f"Unexpected error in can_fetch for {url}: {e}")
-        return True  # Fail-open on unexpected errors
-
-
-async def acan_fetch(
-    url: str,
-    user_agent: str = "SeriBot",
-    timeout: float = 5.0,
-    max_retries: int = 2,
-) -> bool:
-    """
-    Async-friendly robots.txt check using aiohttp.
-
-    Returns:
-        bool: True if allowed or if robots.txt is unreachable (fail-open),
-              mirroring the semantics of can_fetch but without blocking the event loop.
-    """
-    if not url:
-        logger.warning("acan_fetch called with empty URL")
+        logger.error(
+            f"Unexpected error checking robots.txt for {url}: "
+            f"{type(e).__name__}: {e} → blocked"
+        )
         return False
-
-    try:
-        parsed = urllib.parse.urlparse(url=url)
-    except Exception as e:
-        logger.error(f"Invalid URL for async robots.txt check: {url}: {e}")
-        return False
-
-    if not parsed.scheme or not parsed.netloc:
-        logger.warning(f"Invalid URL structure for robots.txt: {url}")
-        return False
-
-    robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
-
-    # Fast path: check async cache under a lock
-    async with _robots_cache_lock:
-        if robots_url in _robots_cache:
-            rp = _robots_cache[robots_url]
-            try:
-                allowed = rp.can_fetch(useragent=user_agent, url=url)
-                logger.debug(f"Cache hit for robots.txt: {robots_url} -> {allowed}")
-                return allowed
-            except Exception as e:
-                logger.warning(f"Error using cached robots.txt: {e}")
-                # Remove bad cache entry
-                del _robots_cache[robots_url]
-
-    # Slow path: fetch and parse robots.txt
-    rp = urllib.robotparser.RobotFileParser()
-    rp.set_url(robots_url)
-
-    for attempt in range(max_retries + 1):
-        try:
-            timeout_cfg = aiohttp.ClientTimeout(total=timeout, connect=timeout/2)
-
-            async with (
-                aiohttp.ClientSession(
-                    timeout=timeout_cfg,
-                    headers={"User-Agent": user_agent}
-                ) as session,
-                session.get(robots_url) as response
-            ):
-                # Handle various HTTP status codes
-                if response.status == _HTTP_400_BAD_REQUEST_ERROR:
-                    logger.debug(f"No robots.txt found for {parsed.netloc} (404)")
-                    # Cache the empty parser so we don't retry
-                    async with _robots_cache_lock:
-                        await _manage_cache_size_safe()
-                        _robots_cache[robots_url] = rp
-                    return True
-
-                elif response.status >= _HTTP_500_INTERNAL_SERVER_ERROR:
-                    if attempt < max_retries:
-                        logger.warning(
-                            f"Server error {response.status} for robots.txt, "
-                            f"retry {attempt + 1}/{max_retries}"
-                        )
-                        await asyncio.sleep(2 ** attempt)
-                        continue
-                    else:
-                        logger.warning(f"Persistent server error for robots.txt at {robots_url}")
-                        return True  # Fail-open
-
-                elif response.status >= _HTTP_400_BAD_REQUEST_ERROR:
-                    logger.debug(f"HTTP {response.status} for robots.txt at {robots_url}")
-                    # Cache and fail-open
-                    async with _robots_cache_lock:
-                        await _manage_cache_size_safe()
-                        _robots_cache[robots_url] = rp
-                    return True
-
-                # Success - parse the content
-                text = await response.text(errors="ignore")
-                rp.parse(text.splitlines())
-
-            # Store in async cache
-            async with _robots_cache_lock:
-                await _manage_cache_size_safe()
-                _robots_cache[robots_url] = rp
-
-            allowed = rp.can_fetch(useragent=user_agent, url=url)
-
-            if not allowed:
-                logger.info(f"robots.txt blocks {url} for {user_agent}")
-
-            return allowed
-
-        except TimeoutError:
-            if attempt < max_retries:
-                logger.warning(
-                    f"Timeout fetching robots.txt for {parsed.netloc}, "
-                    f"retry {attempt + 1}/{max_retries}"
-                )
-                await asyncio.sleep(2 ** attempt)
-                continue
-            else:
-                logger.debug(f"Timeout fetching robots.txt for {parsed.netloc}")
-                return True  # Fail-open
-
-        except aiohttp.ClientError as e:
-            if attempt < max_retries:
-                logger.warning(
-                    f"Network error fetching robots.txt: {e}, "
-                    f"retry {attempt + 1}/{max_retries}"
-                )
-                await asyncio.sleep(2 ** attempt)
-                continue
-            else:
-                logger.debug(f"robots.txt unreachable for {parsed.netloc}: {e}")
-                return True  # Fail-open
-
-        except Exception as e:
-            if attempt == max_retries:
-                logger.warning(f"Unexpected error fetching robots.txt for {parsed.netloc}: {e}")
-                return True  # Fail-open
-
-            await asyncio.sleep(2 ** attempt)
-
-    # Defensive: if loop exits unexpectedly, default to fail-open
-    logger.warning(f"Unexpected exit from robots.txt check for {url}, allowing by default")
-    return True
-
-
-def _manage_cache_size():
-    """Remove oldest entries if cache is too large (must be called with lock held)"""
-    while len(_robots_cache) >= _MAX_CACHE_SIZE:
-        oldest = next(iter(_robots_cache))
-        del _robots_cache[oldest]
-        logger.debug(f"Evicted old robots.txt cache entry: {oldest}")
-
-async def _manage_cache_size_safe():
-    async with _robots_cache_lock:
-        while len(_robots_cache) >= _MAX_CACHE_SIZE:
-            _robots_cache.popitem(last=False) # Efficiently removes the oldest entry
-        logger.debug("Evicted old robots.txt cache entry")
-
-def clear_robots_cache():
-    """Clear the robots.txt cache (useful for testing)"""
-    global _robots_cache
-    _robots_cache.clear()
-    can_fetch.cache_clear()
-    logger.info("Cleared robots.txt cache")

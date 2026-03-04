@@ -25,7 +25,7 @@ class BloomFilter:
 
     def __init__(
         self,
-        size: int = 1000000,
+        size: int = 10000000,
         hash_count: int = 3,
         exact_cache_size: int = 10000
     ):

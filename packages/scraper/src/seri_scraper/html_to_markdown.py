@@ -1,3 +1,17 @@
+# Copyright 2025 Timebom (Shvet Saravade)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """
 Improved HTML → Markdown converter
 Features:
@@ -9,92 +23,71 @@ Features:
 - YouTube / common embed handling
 """
 
-import asyncio
+import logging
 import re
+from typing import cast
 from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
+from markdown_it import MarkdownIt
+from markdown_it.utils import OptionsDict
 from markdownify import markdownify
-from seri_utils import SettingsConfig, settings
+from seri_utils.config import SettingsConfig, settings
+from seri_utils.error import NetworkError
 
-from seri_scraper.fetch import create_aiohttp_session, fetch_page
-from seri_scraper.http_utils import async_create_curl_session
+from .http_utils import get_with_curl
 
+logger = logging.getLogger(__name__)
+MD = MarkdownIt(
+    "commonmark",
+    {
+        "typographer": True,       # smart quotes, dashes, etc.
+        "html": False,             # don't allow raw HTML
+        "linkify": True,           # auto-convert plain URLs
+        "typographic": True,
+    }
+)
 
-# Global session (created once, reused)
-async def get_or_create_session(config: SettingsConfig = settings):
-    _session = None
-
-    try:
-        _session = await async_create_curl_session(config)
-        print("Using curl-cffi session")
-    except RuntimeError:
-        _session = await create_aiohttp_session(config)
-        print("Using aiohttp session (curl-cffi not available)")
-
-    return _session
-
-async def fetch_html_async(url: str, config: SettingsConfig = settings) -> str | None:
-    """Fetch HTML content using fetch_page from fetch.py"""
-    if not url.startswith(("http://", "https://")):
-        return None
-
-    session = await get_or_create_session(config)
-
-    result = await fetch_page(
-        session=session,
-        url=url,
-        config=config or SettingsConfig()
-    )
-
-    if result is None:
-        return None
-
-    content_bytes, status, final_url, content_type = result
-
-    if "text/html" not in content_type.lower():
-        print(f"Warning: content-type is not HTML: {content_type}")
-        return None
-
-    try:
-        return content_bytes.decode("utf-8", errors="replace")
-    except Exception as e:
-        print(f"Decode error: {e}")
-        return None
-
-# Main function
 def html_to_markdown(
     source: str,
     base_url: str | None = None,
     max_heading_level: int = 4,
-    prefer_content_only: bool = True,   # try to skip nav/footer/sidebar
+    prefer_content_only: bool = True,
+    config: SettingsConfig | None = None,
 ) -> str:
     """
-    Convert HTML (string or URL) → clean, readable Markdown
+    Convert HTML (URL or string) to clean Markdown.
+
+    Args:
+        source: Either a URL (http/https) or raw HTML string
+        base_url: Base URL for resolving relative links/images (auto-detected from source if URL)
+        max_heading_level: Cap heading depth (e.g. 4 → #### max)
+        prefer_content_only: Try to extract main content (skip nav, footer, etc.)
+        config: Optional SettingsConfig for fetch timeout/user-agent
+
+    Returns:
+        Clean markdown string (or error comment if failed)
     """
+    config = config or settings
+
+    # Step 1: Get HTML content
     if source.startswith(("http://", "https://")):
-        # Async fetch → sync wrapper
-        try:
-            html = asyncio.run(fetch_html_async(source, settings))
-        except RuntimeError as e:
-            if "asyncio.run() cannot be called from a running event loop" in str(e):
-                # If already inside an event loop (e.g. Jupyter, FastAPI), use current loop
-                loop = asyncio.get_running_loop()
-                html = loop.run_until_complete(fetch_html_async(source, settings))
-            else:
-                raise
+        html = _fetch_html_from_url(source, config)
         if not html:
             return f"<!-- Failed to fetch HTML from {source} -->"
+        if base_url is None:
+            base_url = source.rstrip("/") + "/"
     else:
         # Assume it's already HTML string
         html = source
 
+    if not html.strip():
+        return "<!-- Empty HTML content -->"
+
+    # Step 2: Clean and parse
     soup = _clean_soup(html, prefer_content_only=prefer_content_only)
 
-    if base_url is None and source.startswith(("http://", "https://")):
-        base_url = source.rstrip("/") + "/"
-
-    # Core conversion
+    # Step 3: Core conversion
     md = markdownify(
         str(soup),
         heading_style="ATX",
@@ -103,28 +96,53 @@ def html_to_markdown(
         autolinks=True,
     )
 
-    # Post-processing pipeline
+    # Step 4: Post-processing
     md = _normalize_headings(md, max_level=max_heading_level)
     md = _improve_tables(md)
     md = _normalize_code_blocks(md)
-    md = _absolutize_links_and_images(md, base_url)
-    md = _handle_common_embeds(md)
+    if base_url:
+        md = _absolutize_links_and_images(md, base_url)
     md = _clean_whitespace_and_boilerplate(md)
+    md = normalize_markdown(md)
 
     return md.strip()
 
-# helper functions
+
+def _fetch_html_from_url(url: str, config: SettingsConfig) -> str | None:
+    """Internal helper: fetch HTML using get_with_curl"""
+    try:
+        resp = get_with_curl(
+            url=url,
+            config=config,
+            timeout=config.timeout,
+        )
+        content_type = resp.headers.get("Content-Type", "").lower()
+        if "text/html" not in content_type:
+            logger.warning(f"Non-HTML content-type for {url}: {content_type}")
+            return None
+
+        return resp.text  # decoded string
+
+    except NetworkError as e:
+        logger.error(f"Failed to fetch {url}: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected fetch error for {url}: {e}")
+        return None
+
 
 def _clean_soup(html: str, prefer_content_only: bool = True) -> BeautifulSoup:
     soup = BeautifulSoup(html, "lxml")
 
-    # Remove junk tags
+    # Remove obvious junk
     for tag in soup(["script", "style", "noscript", "iframe", "form", "input", "svg"]):
         tag.decompose()
 
     if prefer_content_only:
-        # Heuristic: keep largest text-heavy container
-        candidates = soup.find_all(["article", "main", "div"], class_=re.compile(r"(content|post|article|entry|body)"))
+        # Heuristic: pick largest plausible main content block
+        candidates = soup.find_all(["article", "main", "div"], class_=re.compile(
+            r"(content|post|article|entry|body|page|story|text)"
+        ))
         if candidates:
             best = max(candidates, key=lambda el: len(el.get_text(strip=True)))
             soup = BeautifulSoup(str(best), "lxml")
@@ -134,123 +152,77 @@ def _clean_soup(html: str, prefer_content_only: bool = True) -> BeautifulSoup:
 
 def _normalize_headings(md: str, max_level: int = 4) -> str:
     lines = []
-    base_shift = 0
-
+    shift = 0
     for line in md.splitlines():
         if line.startswith("#"):
             level = len(line) - len(line.lstrip("#"))
             content = line.lstrip("# ").strip()
             if content:
-                if base_shift == 0 and level > 1:
-                    base_shift = level - 1
-                new_level = max(1, level - base_shift)
-                new_level = min(new_level, max_level)
+                if shift == 0 and level > 1:
+                    shift = level - 1
+                new_level = max(1, min(max_level, level - shift))
                 lines.append("#" * new_level + " " + content)
             else:
                 lines.append(line)
         else:
             lines.append(line)
-
     return "\n".join(lines)
 
 
 def _improve_tables(md: str) -> str:
-    def fmt_table_block(match):
+    def fmt(match):
         block = match.group(0).strip()
         rows = [r.strip() for r in block.splitlines() if r.strip()]
         if len(rows) < 2:
             return block
-
-        # Very rough cell splitting — improves many cases
         cells_per_row = [len(re.findall(r'(?<!\\)\|', r)) + 1 for r in rows]
         if len(set(cells_per_row)) != 1:
-            return block  # inconsistent → keep original
-
+            return block
         header = rows[0]
-        sep = "|".join(["---"] * (cells_per_row[0]))
+        sep = "|".join(["---"] * cells_per_row[0])
         return f"{header}\n{sep}\n" + "\n".join(rows[1:])
 
-    # Find pipe-like blocks after markdownify
-    md = re.sub(
-        r'(?m)^\|.*\|\s*\n(?:\|.*\|\s*\n)+',
-        fmt_table_block,
-        md
-    )
-    return md
+    return re.sub(r'(?m)^\|.*\|\s*\n(?:\|.*\|\s*\n)+', fmt, md)
 
 
 def _normalize_code_blocks(md: str) -> str:
-    def guess_lang_from_content(content: str) -> str:
-        first = content.split("\n", 1)[0].lower().strip()
-        hints = {
-            "import ": "python",
-            "function ": "javascript", "const ": "javascript", "let ": "javascript",
-            "class ": "python", "def ": "python",
-            "#!": "bash", "npm ": "bash", "yarn ": "bash",
-            "<!doctype": "html", "<html": "html",
-        }
-        for k, v in hints.items():
-            if k in first:
-                return v
-        return ""
-
     def repl(m):
-        lang = m.group(1).strip().lower()
+        lang = (m.group(1) or "").strip().lower()
         code = m.group(2).strip()
         if not lang:
-            lang = guess_lang_from_content(code)
+            first_line = code.split("\n", 1)[0].lower()
+            if "import " in first_line or "def " in first_line:
+                lang = "python"
+            elif "function " in first_line or "const " in first_line:
+                lang = "javascript"
         return f"```{lang}\n{code}\n```"
 
-    # Handle both ``` and ```lang patterns
-    md = re.sub(r"```(\S*?)?\s*\n(.*?)\n```", repl, md, flags=re.DOTALL | re.MULTILINE)
-    return md
+    return re.sub(r"```(\S*?)?\s*\n(.*?)\n```", repl, md, flags=re.DOTALL | re.MULTILINE)
 
 
-def _absolutize_links_and_images(md: str, base_url: str | None) -> str:
-    if not base_url:
-        return md
-
-    def repl_link(m):
+def _absolutize_links_and_images(md: str, base_url: str) -> str:
+    def link_repl(m):
         text, url = m.groups()
         if "://" in url or url.startswith(("#", "mailto:", "tel:", "data:")):
             return m.group(0)
         return f"[{text}]({urljoin(base_url, url)})"
 
-    def repl_img(m):
+    def img_repl(m):
         alt, src = m.groups()
         if "://" in src or src.startswith(("data:", "#")):
             return m.group(0)
         return f"![{alt}]({urljoin(base_url, src)})"
 
-    md = re.sub(r'\[([^\]]*)\]\(([^)]+)\)', repl_link, md)
-    md = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', repl_img, md)
-    return md
-
-
-def _handle_common_embeds(md: str) -> str:
-    # YouTube
-    md = re.sub(
-        r'(https?://(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)([\w\-]+))',
-        r'[YouTube: \1](https://www.youtube.com/watch?v=\2)  <!-- embed -->',
-        md
-    )
-    # Twitter/X post link
-    md = re.sub(
-        r'(https?://(?:x\.com|twitter\.com)/\w+/status/\d+)',
-        r'[X post]( \1 )  <!-- embed -->',
-        md
-    )
+    md = re.sub(r'\[([^\]]*)\]\(([^)]+)\)', link_repl, md)
+    md = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', img_repl, md)
     return md
 
 
 def _clean_whitespace_and_boilerplate(md: str) -> str:
-    # Collapse many blank lines
-    md = re.sub(r'\n{3,}', '\n\n', md)
-
-    # Remove trailing/leading spaces per line
+    md = re.sub(r'\n{3,}', '\n\n', md)          # collapse many blanks
     md = "\n".join(line.rstrip() for line in md.splitlines())
 
-    # Common noisy footer-like patterns (very rough)
+    # Rough skip of noisy footers/comments
     lines = md.splitlines()
     filtered = []
     skip_patterns = [
@@ -262,11 +234,39 @@ def _clean_whitespace_and_boilerplate(md: str) -> str:
         if any(re.search(p, stripped) for p in skip_patterns):
             continue
         filtered.append(line)
+    return "\n".join(filtered).strip()
 
-    md = "\n".join(filtered)
+def normalize_markdown(md: str) -> str:
+    """
+    Final normalization pass using markdown-it-py.
+    Ensures clean, consistent, render-friendly markdown.
+    Removes excessive blanks, fixes broken structures, applies typography.
+    """
+    if not md.strip():
+        return ""
 
-    return md.strip()
+    # Quick pre-pass: collapse many blank lines + trailing spaces
+    md = re.sub(r'\n{3,}', '\n\n', md)
+    md = "\n".join(line.rstrip() for line in md.splitlines())
 
+    try:
+        # Render → re-parse → render again
+        # This fixes many structural issues (broken lists, tables, etc.)
+        html = MD.render(md)
+        tokens = MD.parse(html)
+        normalized_md = MD.renderer.render(tokens, cast(OptionsDict, {}), {})
+    except Exception as e:
+        # In case of any rare parsing crash, return the pre-cleaned version
+        # (should almost never happen with markdown-it-py)
+        logger.debug(f"markdown-it normalization failed: {e}")
+        normalized_md = md
+
+    # One last pass: ensure no trailing blank lines, consistent newlines
+    normalized_md = normalized_md.strip()
+    if normalized_md:
+        normalized_md += "\n"
+
+    return normalized_md
 
 def main():
     import sys

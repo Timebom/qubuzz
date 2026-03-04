@@ -19,17 +19,20 @@ Scraper Layer for SERI:
     - fetch.py -> HTTP fetching with fallback support
     - parse.py -> content parsing (HTML/PDF)
     - store.py -> database storage with batching
-    - bloom.py -> efficient duplicate detection
-    - mark_parser.py -> lightweight document parsing
     - http_utils -> curl_cffi based session for searching
 """
 from .bloom import BloomFilter
 from .core import WebScraper
 from .fetch import fetch_page
 from .html_to_markdown import html_to_markdown
-from .http_utils import BROWSER_HEADERS_POOL, create_curl_session, get_with_curl
-from .parse import process_content
-from .robots import acan_fetch, can_fetch
+from .http_utils import (
+    BROWSER_HEADERS_POOL,
+    async_create_curl_session,
+    create_curl_session,
+    get_with_curl,
+)
+from .parse import process_content, validate_parsed_content
+from .robots import can_fetch
 from .store import PageStorer
 
 __all__ = [
@@ -38,10 +41,11 @@ __all__ = [
     "fetch_page",
     "html_to_markdown",
     "BROWSER_HEADERS_POOL",
+    "async_create_curl_session",
     "create_curl_session",
     "get_with_curl",
     "process_content",
-    "acan_fetch",
+    "validate_parsed_content",
     "can_fetch",
     "PageStorer",
 ]
